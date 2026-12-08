@@ -158,3 +158,19 @@ async def test_tools_over_mcp(db_manager):
         bad = await client.call_tool("summarize_reports", {"brand_names": ["NOPE NOPE"]})
         assert bad.is_error
         assert "No product is named" in bad.content[0].text
+
+
+def test_ingredient_selection_adds_products_named_after_the_ingredient(db_manager, fixture_db):
+    # Health Canada's ingredient search also counts products whose brand name is the ingredient name, even when the
+    # extract lists a salt for them (for example CYCLOBENZAPRINE listed as cyclobenzaprine hydrochloride).
+    with sqlite3.connect(fixture_db) as connection:
+        rows = connection.execute(
+            "SELECT p.drug_product_id, LOWER(p.drugname) FROM drug_products p "
+            "WHERE LOWER(p.drugname) IN (SELECT LOWER(active_ingredient_name) FROM drug_product_ingredients) "
+            "AND NOT EXISTS (SELECT 1 FROM drug_product_ingredients i WHERE i.drug_product_id = p.drug_product_id "
+            "AND LOWER(i.active_ingredient_name) = LOWER(p.drugname))"
+        ).fetchall()
+    assert rows, "the fixtures should hold at least one such product"
+    product_id, name = rows[0]
+    result = summarize_reports(ingredients=[name], role="any")
+    assert product_id in {p["drug_product_id"] for p in result["selection"]["products"]}
