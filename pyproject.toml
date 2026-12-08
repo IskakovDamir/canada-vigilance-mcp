@@ -15,11 +15,15 @@ authors = [
   { name = "Damir Iskakov" },
 ]
 requires-python = ">=3.11"
+keywords = [ "mcp", "pharmacovigilance", "adverse drug reactions", "health canada", "canada vigilance", "drug safety" ]
 classifiers = [
   "Programming Language :: Python :: 3 :: Only",
   "Programming Language :: Python :: 3.11",
   "Programming Language :: Python :: 3.12",
   "Programming Language :: Python :: 3.13",
+  "License :: OSI Approved :: MIT License",
+  "Topic :: Scientific/Engineering :: Medical Science Apps.",
+  "Intended Audience :: Science/Research",
 ]
 dependencies = [
   "certifi>=2024.2.2",
@@ -55,6 +59,7 @@ optional-dependencies.test = [
 ]
 # https://docs.pypi.org/project_metadata/#project-urls
 urls.Homepage = "https://github.com/IskakovDamir/canada-vigilance-mcp"
+urls.Issues = "https://github.com/IskakovDamir/canada-vigilance-mcp/issues"
 urls.Source = "https://github.com/IskakovDamir/canada-vigilance-mcp"
 
 scripts.canada-vigilance-mcp = "canada_vigilance_mcp.main:run_app"
