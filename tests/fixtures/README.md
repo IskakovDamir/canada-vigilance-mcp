@@ -10,11 +10,11 @@ Health Canada's caveat applies to these data: the reports describe suspected ass
 
 ## How the subset was cut
 
-Every record is copied byte for byte from the extract, including the line breaks inside fields and the blank lines that follow some records. The subset holds 93 reports and every row that refers to them in the report-level files:
+Every record is copied byte for byte from the extract. The subset holds 93 reports and every row that refers to them in the report-level files:
 
 - 4 reports received in each of 1965, 1966, 1967, 1968, 1969, 1999, 2000, 2025 and 2026 (random sample, seed 20261208), to test the two-digit-year century rule;
 - all 41 reports that name GRAVOL (drug product 32661) as a suspect product, a product with reports spread over many years, to test counts and trends;
-- up to 4 reports from each file whose records contain line breaks or double-quote characters inside fields, to test the parser.
+- up to 4 reports from each file whose records contain line breaks or double-quote characters inside fields, to test the parser. The script took the first four by report number, and none of them is one of the three records with a line break, so the subset has records with unescaped quotes but none with a line break inside a field (found and corrected on 2026-12-08).
 
 `drug_products.txt` and `drug_product_ingredients.txt` hold the products named in those reports plus 6 products whose records are edge cases. The five `*_lx.txt` lookup files are complete.
 
