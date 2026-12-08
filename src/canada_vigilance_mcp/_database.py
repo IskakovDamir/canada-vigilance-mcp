@@ -194,7 +194,7 @@ def build(
                 "download_seconds": download.seconds,
                 "downloaded_at": utc_now(),
             }
-        status.stage = "loading"
+        status.stage, status.detail = "loading", "opening the extract"
         with Extract(zip_path) as extract:
             meta = build_database(extract, folder / DB_FILE, meta=source, progress=progress)
         if from_file is None and not keep_zip:
