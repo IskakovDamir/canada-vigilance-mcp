@@ -111,6 +111,7 @@ def get_report(report_number: str) -> dict[str, Any]:
     ]
     return {
         "report": _clean(report),
+        "health_canada_url": f"https://cvp-pcv.hc-sc.gc.ca/arq-rei/report-rapport?id={report['report_no']}&lang=eng",
         "serious_criteria": {k: v for k, v in criteria.items() if v is not None},
         "products": products,
         "reactions": reactions,
