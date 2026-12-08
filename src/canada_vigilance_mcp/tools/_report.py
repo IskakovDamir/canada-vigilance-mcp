@@ -1,0 +1,156 @@
+"""One report in full, and the state of the local database."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from mcp.server.mcpserver.exceptions import ToolError
+
+from canada_vigilance_mcp._database import current_meta, database_path, freshness, get_manager
+from canada_vigilance_mcp._source import source_block
+from canada_vigilance_mcp.mcp import mcp
+from canada_vigilance_mcp.tools._common import database, flag, source
+
+FLAGS = (
+    ("death", "death"),
+    ("life_threatening", "life_threatening"),
+    ("hospitalization", "hospitalization"),
+    ("disability", "disability"),
+    ("congenital_anomaly", "congenital_anomaly"),
+    ("other_medically_important", "other_medically_important_condition"),
+)
+
+
+def _clean(row: dict[str, Any]) -> dict[str, Any]:
+    return {k: v for k, v in row.items() if v is not None and v != ""}
+
+
+@mcp.tool()
+def get_report(report_number: str) -> dict[str, Any]:
+    """Return one Canada Vigilance report: patient, seriousness, products with their roles, reactions and links.
+
+    Parameters
+    ----------
+    report_number : str
+        The adverse reaction report number as Health Canada shows it, for example "000000028" or "E2B_02316714".
+        Leading zeros may be left out.
+
+    Returns
+    -------
+    dict
+        The report, its products (brand name, role, route, dose, indications, active ingredients), its reaction
+        terms, linked or duplicate reports, literature references and the source block.
+    """
+    text = report_number.strip()
+    if not text:
+        raise ToolError("Give a report number, for example 000000028.")
+    db = database()
+    connection = db.connection()
+    candidates = [text]
+    if text.isdigit():
+        candidates.append(text.zfill(9))
+    row = None
+    for candidate in candidates:
+        row = connection.execute("SELECT * FROM v_reports WHERE report_no = ?", (candidate,)).fetchone()
+        if row is not None:
+            break
+    if row is None and text.isdigit():
+        row = connection.execute("SELECT * FROM v_reports WHERE report_id = ?", (int(text),)).fetchone()
+    if row is None:
+        raise ToolError(f"No report numbered {text!r} is in the extract with data to {db.meta().get('extract_date')}.")
+    report = dict(row)
+    report_id = report["report_id"]
+    criteria = {name: flag(report.pop(column)) for column, name in FLAGS}
+    drugs = [
+        dict(r)
+        for r in connection.execute(
+            "SELECT * FROM v_report_drug WHERE report_id = ? ORDER BY report_drug_id", (report_id,)
+        )
+    ]
+    indications: dict[int, list[str]] = {}
+    for r in connection.execute(
+        "SELECT report_drug_id, indication FROM v_report_drug_indication WHERE report_id = ?", (report_id,)
+    ):
+        if r[1]:
+            indications.setdefault(r[0], []).append(r[1])
+    products = []
+    for drug in drugs:
+        ingredients = [
+            r[0]
+            for r in connection.execute(
+                "SELECT DISTINCT active_ingredient_name FROM drug_product_ingredients WHERE drug_product_id = ? ORDER BY 1",
+                (drug["drug_product_id"],),
+            )
+        ]
+        entry = _clean({k: v for k, v in drug.items() if k not in ("report_id", "drugname")})
+        entry = {"brand_name": drug["drugname"], **entry, "active_ingredients": ingredients}
+        if drug["report_drug_id"] in indications:
+            entry["indications"] = indications[drug["report_drug_id"]]
+        products.append(entry)
+    reactions = [
+        _clean(dict(r))
+        for r in connection.execute(
+            "SELECT pt AS preferred_term, soc AS system_organ_class, duration, duration_unit, meddra_version "
+            "FROM v_reactions WHERE report_id = ? ORDER BY reaction_id",
+            (report_id,),
+        )
+    ]
+    links = [
+        {"type": r[0], "report_number": r[1]}
+        for r in connection.execute(
+            "SELECT record_type, report_link_no FROM v_report_links WHERE report_id = ? ORDER BY report_link_id",
+            (report_id,),
+        )
+    ]
+    literature = [
+        r[0]
+        for r in connection.execute(
+            "SELECT reference FROM literature_reference WHERE report_id = ? ORDER BY seq", (report_id,)
+        )
+        if r[0]
+    ]
+    return {
+        "report": _clean(report),
+        "serious_criteria": {k: v for k, v in criteria.items() if v is not None},
+        "products": products,
+        "reactions": reactions,
+        "linked_reports": links,
+        "literature_references": literature,
+        "notes": [
+            "A report records what the reporter suspected or observed; it does not establish that a product caused "
+            "the reaction. Only the latest version of a report is in the extract.",
+            "serious_criteria lists the criteria the report marks as yes or no; criteria left blank are omitted.",
+        ],
+        "source": source(db),
+    }
+
+
+@mcp.tool()
+def database_status() -> dict[str, Any]:
+    """Show which Health Canada extract the local database holds, whether a newer one exists, and any build progress.
+
+    Calling it on a machine without the database starts the build (unless automatic builds are turned off) and
+    reports its progress.
+
+    Returns
+    -------
+    dict
+        Readiness, the extract date, when it was downloaded and built, the result of the last check for a newer
+        extract, row counts and load checks, and the build progress if a build is running.
+    """
+    manager = get_manager()
+    try:
+        db = manager.database()
+    except ToolError as exc:
+        return {"ready": False, "message": str(exc), "build": manager.status_dict(), "database": str(database_path())}
+    meta = db.meta()
+    return {
+        "ready": True,
+        "database": str(db.path),
+        "extract": meta.get("extract_name"),
+        "data_to": meta.get("extract_date"),
+        "last_check_for_newer_extract": freshness(),
+        "load_checks": meta.get("load_checks"),
+        "build": manager.status_dict() if manager.status.stage != "not started" else None,
+        "source": source_block(current_meta(db.path) or meta, freshness()),
+    }
