@@ -7,10 +7,17 @@ def test_package_has_version():
     assert canada_vigilance_mcp.__version__ is not None
 
 
-async def test_mcp_server():
+async def test_server_lists_the_tools():
     async with Client(canada_vigilance_mcp.mcp) as client:
-        result = await client.call_tool("greet", {"name": "test"})
-        assert result.structured_content == {"result": "Hello, test!"}
+        names = {t.name for t in (await client.list_tools()).tools}
+    assert names == {
+        "database_status",
+        "get_report",
+        "products_for_reaction",
+        "search_products",
+        "summarize_reports",
+        "top_reactions",
+    }
 
 
 def test_cli_build_from_a_local_file_and_status(tmp_path, health_canada):

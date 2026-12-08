@@ -1,0 +1,160 @@
+import sqlite3
+
+import pytest
+from mcp.client import Client
+from mcp.server.mcpserver.exceptions import ToolError
+
+import canada_vigilance_mcp
+from canada_vigilance_mcp._extract import COLUMNS, Extract, parse_date
+from canada_vigilance_mcp.tools import (
+    database_status,
+    get_report,
+    products_for_reaction,
+    search_products,
+    summarize_reports,
+    top_reactions,
+)
+from canada_vigilance_mcp.tools._common import duplicate_summary
+
+from .conftest import FIXTURES
+
+
+def _fixture_reports(brand: str, roles: frozenset[str] | None = frozenset({"Suspect"})) -> dict[str, str]:
+    """Independently count, from the fixture files, the reports naming a brand in the given roles."""
+    with Extract(FIXTURES) as extract:
+        products = {r[0] for r in extract.rows("drug_products") if r[1].upper() == brand.upper()}
+        report_ids = {
+            r[1] for r in extract.rows("report_drug") if r[2] in products and (roles is None or r[4] in roles)
+        }
+        c = COLUMNS["reports"]
+        return {
+            r[0]: parse_date(r[c.index("DATINTRECEIVED")], 2026) or ""
+            for r in extract.rows("reports")
+            if r[0] in report_ids
+        }
+
+
+def _assert_source(result):
+    source = result["source"]
+    assert source["publisher"] == "Health Canada"
+    assert source["data_to"] == "2026-08-31"
+    assert "must not be used to determine the incidence" in source["caveat"]
+    assert "Open Government Licence - Canada" in source["licence"]
+
+
+def test_search_products_finds_brand_and_counts_suspect_reports(db_manager):
+    result = search_products("gravol", match="begins_with")
+    first = result["results"][0]
+    assert first["name"] == "GRAVOL"
+    assert first["reports_as_suspect"] == len(_fixture_reports("GRAVOL"))
+    assert "dimenhydrinate" in first["active_ingredients"]
+    _assert_source(result)
+
+
+def test_search_products_by_ingredient_and_input_checks(db_manager):
+    result = search_products("dimenhyd", search_by="ingredient")
+    assert any(r["name"] == "dimenhydrinate" for r in result["results"])
+    with pytest.raises(ToolError, match="at least three letters"):
+        search_products("gr")
+    with pytest.raises(ToolError, match="search_by"):
+        search_products("gravol", search_by="atc")
+
+
+def test_summarize_reports_matches_an_independent_count(db_manager):
+    expected = _fixture_reports("GRAVOL")
+    result = summarize_reports(brand_names=["gravol"])
+    assert result["reports"] == len(expected) > 0
+    assert sum(y["reports"] for y in result["by_year"]) == len(expected)
+    years = {d[:4] for d in expected.values() if d}
+    assert {y["year"] for y in result["by_year"]} - {"unknown"} == years
+    assert sum(result["by_seriousness"].values()) == len(expected)
+    assert result["reports_with_duplicate_groups_collapsed"] <= result["reports"]
+    assert result["selection"]["role"] == "suspect"
+    _assert_source(result)
+
+
+def test_summarize_reports_roles_and_filters(db_manager):
+    suspect = summarize_reports(brand_names=["GRAVOL"])["reports"]
+    anyrole = summarize_reports(brand_names=["GRAVOL"], role="any")["reports"]
+    assert anyrole == len(_fixture_reports("GRAVOL", roles=None)) >= suspect
+    expected_2000 = {k for k, d in _fixture_reports("GRAVOL").items() if d >= "2000-01-01"}
+    assert summarize_reports(brand_names=["GRAVOL"], date_from="2000")["reports"] == len(expected_2000)
+    with pytest.raises(ToolError, match="after date_to"):
+        summarize_reports(brand_names=["GRAVOL"], date_from="2010", date_to="2000")
+
+
+def test_summarize_reports_unknown_name_suggests_alternatives(db_manager):
+    with pytest.raises(ToolError, match="No product is named 'GRAVOLL'.*GRAVOL"):
+        summarize_reports(brand_names=["GRAVOLL"])
+    with pytest.raises(ToolError, match="at least one brand name or active ingredient"):
+        summarize_reports()
+
+
+def test_top_reactions_counts_reports_and_gives_no_percentages(db_manager):
+    result = top_reactions(brand_names=["GRAVOL"], limit=5)
+    counts = [t["reports"] for t in result["terms"]]
+    assert counts == sorted(counts, reverse=True)
+    assert all(c <= result["reports_for_selection"] for c in counts)
+    assert all(set(t) == {"term", "reports", "system_organ_class"} for t in result["terms"])
+    soc = top_reactions(brand_names=["GRAVOL"], level="system_organ_class", limit=3)
+    assert all("system_organ_class" not in t for t in soc["terms"])
+    _assert_source(result)
+
+
+def test_products_for_reaction(db_manager):
+    result = products_for_reaction(["Vomiting"], limit=10)
+    assert result["reports_listing_reaction"] >= 1
+    assert any(p["brand_name"] == "GRAVOL" for p in result["products"])
+    assert any("numerical comparisons" in n for n in result["notes"])
+    with pytest.raises(ToolError, match="not a reaction term"):
+        products_for_reaction(["Vomitting"])
+
+
+def test_get_report_by_number(db_manager):
+    result = get_report("28")
+    report = result["report"]
+    assert report["report_no"] == "000000028"
+    assert report["date_initial_received"] == "1973-06-01"
+    assert result["serious_criteria"] == {"hospitalization": True}
+    gravol = next(p for p in result["products"] if p["brand_name"] == "GRAVOL")
+    assert gravol["role"] == "Suspect"
+    assert gravol["active_ingredients"] == ["dimenhydrinate"]
+    assert {r["preferred_term"] for r in result["reactions"]} >= {"Vomiting", "Chest pain"}
+    with pytest.raises(ToolError, match="No report numbered"):
+        get_report("999999999")
+
+
+def test_get_report_keeps_a_product_name_with_a_line_break(db_manager):
+    result = get_report("907298215")
+    oxycodone = next(p for p in result["products"] if p["report_drug_id"] == 4426739)
+    assert oxycodone["brand_name"] == "OXYCODONE\nHYDROCHLORIDE"
+    assert oxycodone["role"] == "Concomitant"
+    assert len(result["products"]) == 97
+
+
+def test_duplicate_groups_collapse_to_one(db_manager, fixture_db):
+    with sqlite3.connect(fixture_db) as connection:
+        ids = [
+            r[0]
+            for r in connection.execute("SELECT report_id FROM reports WHERE report_no IN ('000308123', '000308444')")
+        ]
+        assert len(ids) == 2
+        summary = duplicate_summary(connection, ids)
+    assert summary["reports_flagged_as_duplicates"] == 2
+    assert summary["reports_with_duplicate_groups_collapsed"] == 1
+
+
+def test_database_status_ready(db_manager):
+    result = database_status()
+    assert result["ready"] is True
+    assert result["data_to"] == "2026-08-31"
+
+
+async def test_tools_over_mcp(db_manager):
+    async with Client(canada_vigilance_mcp.mcp) as client:
+        ok = await client.call_tool("summarize_reports", {"brand_names": ["GRAVOL"]})
+        assert not ok.is_error
+        assert ok.structured_content["reports"] == len(_fixture_reports("GRAVOL"))
+        bad = await client.call_tool("summarize_reports", {"brand_names": ["NOPE NOPE"]})
+        assert bad.is_error
+        assert "No product is named" in bad.content[0].text
