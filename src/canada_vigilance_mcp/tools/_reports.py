@@ -1,0 +1,364 @@
+"""Counting tools: report counts and trends for products, their reaction terms, and products for a reaction."""
+
+from __future__ import annotations
+
+import json
+from collections import Counter
+from typing import Any
+
+from mcp.server.mcpserver.exceptions import ToolError
+
+from canada_vigilance_mcp.mcp import mcp
+from canada_vigilance_mcp.tools._common import (
+    DateBasis,
+    Filters,
+    Role,
+    Seriousness,
+    Sex,
+    age_group,
+    database,
+    duplicate_summary,
+    flag,
+    label_ids,
+    label_map,
+    select_products,
+    selected_reports_sql,
+    source,
+)
+
+COUNT_NOTE = (
+    "These are numbers of reports of suspected reactions sent to Health Canada. They are not numbers of patients "
+    "with the reaction, not incidence and not risk, and they must not be used to compare products."
+)
+SERIOUS_CRITERIA = (
+    ("death", "death"),
+    ("life_threatening", "life_threatening"),
+    ("hospitalization", "hospitalization"),
+    ("disability", "disability"),
+    ("congenital_anomaly", "congenital_anomaly"),
+    ("other_medically_important", "other_medically_important_condition"),
+)
+
+
+def _sorted_counts(counter: Counter[str]) -> dict[str, int]:
+    return dict(sorted(counter.items(), key=lambda kv: (-kv[1], kv[0])))
+
+
+@mcp.tool()
+def summarize_reports(
+    brand_names: list[str] | None = None,
+    ingredients: list[str] | None = None,
+    role: Role = "suspect",
+    date_from: str | None = None,
+    date_to: str | None = None,
+    date_basis: DateBasis = "initial",
+    seriousness: Seriousness | None = None,
+    sex: Sex | None = None,
+    age_from: float | None = None,
+    age_to: float | None = None,
+    reaction_terms: list[str] | None = None,
+) -> dict[str, Any]:
+    """Count Canada Vigilance reports that name a health product, by year, seriousness, outcome, sex, age and source.
+
+    Give exact brand names or active ingredient names as `search_products` returns them; products matching any of
+    them are counted together. By default a report counts when it names the product as suspect, the same rule as
+    Health Canada's online search. Years and date filters use the initial received date unless `date_basis` is
+    'latest'. `reaction_terms` (MedDRA preferred terms, exact) keeps only reports that list one of them.
+
+    Counts are numbers of reports, not patients, incidence or risk, and must not be used to compare products.
+
+    Parameters
+    ----------
+    brand_names : list[str] | None
+        Exact brand names, for example ["GRAVOL"]. Case does not matter.
+    ingredients : list[str] | None
+        Exact active ingredient names, for example ["dimenhydrinate"].
+    role : str
+        'suspect' (default), 'suspect_or_interacting', 'concomitant' or 'any'.
+    date_from, date_to : str | None
+        2019, 2019-06 or 2019-06-30. Inclusive.
+    date_basis : str
+        'initial' (default) or 'latest' received date.
+    seriousness : str | None
+        'serious' or 'not_serious'.
+    sex : str | None
+        'female' or 'male'.
+    age_from, age_to : float | None
+        Age in years, inclusive.
+    reaction_terms : list[str] | None
+        Keep reports that list at least one of these MedDRA preferred terms.
+
+    Returns
+    -------
+    dict
+        The total number of reports, duplicate counts, breakdowns, notes and the source block with Health Canada's
+        caveat.
+    """
+    db = database()
+    connection = db.connection()
+    selection = select_products(connection, brand_names, ingredients, role)
+    filters = Filters.build(date_from, date_to, date_basis, seriousness, sex, age_from, age_to)
+    sql, params = selected_reports_sql(connection, selection, filters)
+    reaction_note = None
+    if reaction_terms:
+        terms = [t.strip() for t in reaction_terms if t.strip()]
+        pt_ids = _pt_ids(connection, terms)
+        sql += " AND r.report_id IN (SELECT report_id FROM reactions WHERE pt_id IN (SELECT value FROM json_each(?)))"
+        params.append(json.dumps(pt_ids))
+        reaction_note = f"Only reports that list at least one of: {terms}."
+    rows = connection.execute(
+        "SELECT r.report_id, r.date_initial_received, r.date_received, r.seriousness_id, r.outcome_id, r.gender_id, "
+        "r.age_years, r.source_id, r.report_type_id, r.reporter_type_id, r.death, r.life_threatening, "
+        "r.hospitalization, r.disability, r.congenital_anomaly, r.other_medically_important "
+        f"FROM reports r WHERE r.report_id IN ({sql})",
+        params,
+    ).fetchall()
+    labels = label_map(connection, (i for row in rows for i in (row[3], row[4], row[5], row[7], row[8], row[9])))
+
+    def text(label: int | None) -> str:
+        return labels.get(label, "not reported") if label is not None else "not reported"
+
+    date_index = 1 if filters.date_basis == "initial" else 2
+    by_year: Counter[str] = Counter()
+    counters: dict[str, Counter[str]] = {k: Counter() for k in ("seriousness", "outcome", "sex", "age_group")}
+    counters.update({"report_source": Counter(), "report_type": Counter(), "reporter_type": Counter()})
+    criteria: Counter[str] = Counter()
+    for row in rows:
+        day = row[date_index]
+        by_year[day[:4] if day else "unknown"] += 1
+        counters["seriousness"][text(row[3])] += 1
+        counters["outcome"][text(row[4])] += 1
+        counters["sex"][text(row[5])] += 1
+        counters["age_group"][age_group(row[6])] += 1
+        counters["report_source"][text(row[7])] += 1
+        counters["report_type"][text(row[8])] += 1
+        counters["reporter_type"][text(row[9])] += 1
+        for offset, (_, name) in enumerate(SERIOUS_CRITERIA):
+            if flag(row[10 + offset]):
+                criteria[name] += 1
+    ids = [row[0] for row in rows]
+    notes = [COUNT_NOTE]
+    if reaction_note:
+        notes.append(reaction_note)
+    if selection.multi_ingredient_products:
+        notes.append(
+            f"{selection.multi_ingredient_products} of the matched products list more than one active ingredient "
+            "name. The extract's ingredient list mixes synonyms of one ingredient (for example 'infliximab' and "
+            "'infliximab, ca2 igg') with the ingredients of combination products, so this is an upper bound on "
+            "combination products. For a combination product, Health Canada notes that it may not be possible to "
+            "tell which ingredient, if any, was responsible for a reaction."
+        )
+    notes.append(
+        "serious_criteria counts reports that mark each criterion; a report can mark several, and older reports "
+        "often mark none even when serious."
+    )
+    return {
+        "selection": selection.describe(),
+        "filters": filters.describe(),
+        "reports": len(rows),
+        **duplicate_summary(connection, ids),
+        "by_year": [{"year": y, "reports": n} for y, n in sorted(by_year.items())],
+        **{f"by_{k}": _sorted_counts(v) for k, v in counters.items()},
+        "serious_criteria": dict(criteria),
+        "notes": notes,
+        "source": source(db),
+    }
+
+
+def _pt_ids(connection: Any, terms: list[str]) -> list[int]:
+    ids: list[int] = []
+    for term in terms:
+        found = connection.execute(
+            "SELECT label_id FROM labels WHERE value = ? COLLATE NOCASE AND label_id IN "
+            "(SELECT pt_id FROM reactions WHERE pt_id = labels.label_id LIMIT 1)",
+            (term,),
+        ).fetchall()
+        if not found:
+            close = [
+                r[0]
+                for r in connection.execute(
+                    "SELECT value FROM labels WHERE value LIKE ? AND label_id IN (SELECT pt_id FROM reactions "
+                    "WHERE pt_id = labels.label_id LIMIT 1) LIMIT 8",
+                    (f"%{term[:12]}%",),
+                )
+            ]
+            raise ToolError(
+                f"{term!r} is not a reaction term in the Canada Vigilance data (terms are MedDRA preferred terms)."
+                + (f" Similar terms: {close}." if close else "")
+            )
+        ids.extend(r[0] for r in found)
+    return ids
+
+
+@mcp.tool()
+def top_reactions(
+    brand_names: list[str] | None = None,
+    ingredients: list[str] | None = None,
+    role: Role = "suspect",
+    level: str = "preferred_term",
+    limit: int = 25,
+    date_from: str | None = None,
+    date_to: str | None = None,
+    date_basis: DateBasis = "initial",
+    seriousness: Seriousness | None = None,
+    sex: Sex | None = None,
+    age_from: float | None = None,
+    age_to: float | None = None,
+) -> dict[str, Any]:
+    """List the reaction terms most often reported with a health product, as numbers of reports.
+
+    Each count is the number of reports that name the product (as suspect by default) and list the term. A report
+    can list several terms. The counts are not frequencies among patients and the tool gives no percentages, since
+    Health Canada's caveat rules out reading report counts as incidence.
+
+    Parameters
+    ----------
+    brand_names, ingredients : list[str] | None
+        Exact names as `search_products` returns them.
+    role : str
+        'suspect' (default), 'suspect_or_interacting', 'concomitant' or 'any'.
+    level : str
+        'preferred_term' (MedDRA preferred term, default) or 'system_organ_class'.
+    limit : int
+        Number of terms to return, 1 to 200.
+    date_from, date_to, date_basis, seriousness, sex, age_from, age_to
+        Report filters, as in `summarize_reports`.
+
+    Returns
+    -------
+    dict
+        The number of reports for the selection, the terms with their report counts, notes and the source block.
+    """
+    if level not in ("preferred_term", "system_organ_class"):
+        raise ToolError("level must be 'preferred_term' or 'system_organ_class'.")
+    if not 1 <= limit <= 200:
+        raise ToolError("limit must be between 1 and 200.")
+    db = database()
+    connection = db.connection()
+    selection = select_products(connection, brand_names, ingredients, role)
+    filters = Filters.build(date_from, date_to, date_basis, seriousness, sex, age_from, age_to)
+    sql, params = selected_reports_sql(connection, selection, filters)
+    total = connection.execute(f"SELECT COUNT(*) FROM ({sql})", params).fetchone()[0]
+    column = "pt_id" if level == "preferred_term" else "soc_id"
+    rows = connection.execute(
+        f"SELECT x.{column}, COUNT(DISTINCT x.report_id) AS n FROM reactions x "
+        f"WHERE x.report_id IN ({sql}) GROUP BY x.{column} ORDER BY n DESC LIMIT ?",
+        [*params, limit],
+    ).fetchall()
+    names = label_map(connection, (r[0] for r in rows))
+    terms = [{"term": names.get(r[0], "not reported"), "reports": r[1]} for r in rows]
+    if level == "preferred_term":
+        socs = dict(
+            connection.execute(
+                "SELECT x.pt_id, l.value FROM reactions x JOIN labels l ON l.label_id = x.soc_id "
+                "WHERE x.pt_id IN (SELECT value FROM json_each(?)) GROUP BY x.pt_id",
+                (json.dumps([r[0] for r in rows]),),
+            )
+        )
+        for term, row in zip(terms, rows, strict=True):
+            term["system_organ_class"] = socs.get(row[0])
+    return {
+        "selection": selection.describe(),
+        "filters": filters.describe(),
+        "level": level,
+        "reports_for_selection": total,
+        "terms": terms,
+        "notes": [
+            COUNT_NOTE,
+            "Each count is a number of reports that list the term; a report can list several terms, so the counts "
+            "add up to more than the number of reports.",
+        ],
+        "source": source(db),
+    }
+
+
+@mcp.tool()
+def products_for_reaction(
+    reaction_terms: list[str],
+    group_by: str = "brand_name",
+    role: Role = "suspect",
+    limit: int = 25,
+    date_from: str | None = None,
+    date_to: str | None = None,
+    date_basis: DateBasis = "initial",
+    seriousness: Seriousness | None = None,
+    sex: Sex | None = None,
+    age_from: float | None = None,
+    age_to: float | None = None,
+) -> dict[str, Any]:
+    """List the health products most often named in reports of a reaction, as numbers of reports.
+
+    The counts show which products appear most in reports of the reaction. They depend on how widely each product is
+    used, how long it has been marketed and how much attention the reaction received, so they say nothing about which
+    product is riskier. Health Canada's caveat says numerical comparisons between products should not be made.
+
+    Parameters
+    ----------
+    reaction_terms : list[str]
+        Exact MedDRA preferred terms, for example ["Serotonin syndrome"]. Reports listing any of them count.
+    group_by : str
+        'brand_name' (default) or 'ingredient'.
+    role : str
+        'suspect' (default), 'suspect_or_interacting', 'concomitant' or 'any'.
+    limit : int
+        Number of products to return, 1 to 200.
+    date_from, date_to, date_basis, seriousness, sex, age_from, age_to
+        Report filters, as in `summarize_reports`.
+
+    Returns
+    -------
+    dict
+        The number of reports listing the reaction, the products with their report counts, notes and the source block.
+    """
+    if group_by not in ("brand_name", "ingredient"):
+        raise ToolError("group_by must be 'brand_name' or 'ingredient'.")
+    if not 1 <= limit <= 200:
+        raise ToolError("limit must be between 1 and 200.")
+    terms = [t.strip() for t in reaction_terms if t.strip()]
+    if not terms:
+        raise ToolError("Give at least one reaction term.")
+    db = database()
+    connection = db.connection()
+    filters = Filters.build(date_from, date_to, date_basis, seriousness, sex, age_from, age_to)
+    pt_ids = _pt_ids(connection, terms)
+    where, params = filters.sql(connection)
+    reports_sql = (
+        "SELECT r.report_id FROM reports r WHERE r.report_id IN (SELECT report_id FROM reactions "
+        f"WHERE pt_id IN (SELECT value FROM json_each(?))){where}"
+    )
+    params = [json.dumps(pt_ids), *params]
+    total = connection.execute(f"SELECT COUNT(*) FROM ({reports_sql})", params).fetchone()[0]
+    role_sql, role_params = "", []
+    if role != "any":
+        from canada_vigilance_mcp.tools._common import ROLE_LABELS
+
+        role_sql = " AND d.role_id IN (SELECT value FROM json_each(?))"
+        role_params = [json.dumps(label_ids(connection, ROLE_LABELS[role]))]
+    if group_by == "brand_name":
+        name_sql = "UPPER(p.drugname)"
+        join = "JOIN drug_products p ON p.drug_product_id = d.drug_product_id"
+    else:
+        name_sql = "LOWER(i.active_ingredient_name)"
+        join = "JOIN drug_product_ingredients i ON i.drug_product_id = d.drug_product_id"
+    rows = connection.execute(
+        f"SELECT {name_sql} AS name, COUNT(DISTINCT d.report_id) AS n FROM report_drug d {join} "
+        f"WHERE d.report_id IN ({reports_sql}){role_sql} GROUP BY name ORDER BY n DESC, name LIMIT ?",
+        [*params, *role_params, limit],
+    ).fetchall()
+    return {
+        "reaction_terms": terms,
+        "filters": filters.describe(),
+        "role": role,
+        "group_by": group_by,
+        "reports_listing_reaction": total,
+        "products": [{group_by: r[0], "reports": r[1]} for r in rows],
+        "notes": [
+            COUNT_NOTE,
+            "A report can name several products, so the counts add up to more than the number of reports. Brand "
+            "names are grouped without regard to case. The extract lists synonyms of some ingredients as separate "
+            "ingredient names, so with group_by='ingredient' one product can appear under several names.",
+            "Do not rank products by risk from these counts: Health Canada's caveat says numerical comparisons "
+            "should not be made between reactions associated with different health products.",
+        ],
+        "source": source(db),
+    }
