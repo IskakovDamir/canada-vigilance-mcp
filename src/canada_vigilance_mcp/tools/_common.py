@@ -1,0 +1,348 @@
+"""Shared pieces of the tools: product selection, report filters, label lookups and the source block."""
+
+from __future__ import annotations
+
+import json
+import re
+import sqlite3
+from collections.abc import Iterable
+from dataclasses import dataclass
+from typing import Any, Literal
+
+from mcp.server.mcpserver.exceptions import ToolError
+
+from canada_vigilance_mcp._database import Database, freshness, get_manager
+from canada_vigilance_mcp._source import source_block
+
+Role = Literal["suspect", "suspect_or_interacting", "concomitant", "any"]
+DateBasis = Literal["initial", "latest"]
+Seriousness = Literal["serious", "not_serious"]
+Sex = Literal["female", "male"]
+
+ROLE_LABELS: dict[str, tuple[str, ...]] = {
+    "suspect": ("Suspect",),
+    "suspect_or_interacting": ("Suspect", "Interacting"),
+    "concomitant": ("Concomitant",),
+}
+ROLE_NOTE = {
+    "suspect": "Products counted where the report names them as suspect, as Health Canada's online search does.",
+    "suspect_or_interacting": "Products counted where the report names them as suspect or interacting.",
+    "concomitant": "Products counted where the report names them as concomitant (taken at the same time, not "
+    "suspected by the reporter).",
+    "any": "Products counted in any role, including concomitant products and drugs used to treat the reaction.",
+}
+SERIOUSNESS_LABELS = {"serious": "Serious", "not_serious": "Not Serious"}
+SEX_LABELS = {"female": "Female", "male": "Male"}
+AGE_GROUPS: tuple[tuple[float, float, str], ...] = (
+    (0, 2, "under 2"),
+    (2, 12, "2-11"),
+    (12, 18, "12-17"),
+    (18, 45, "18-44"),
+    (45, 65, "45-64"),
+    (65, 75, "65-74"),
+    (75, 85, "75-84"),
+    (85, float("inf"), "85 and over"),
+)
+_DATE = re.compile(r"^(\d{4})(?:-(\d{2}))?(?:-(\d{2}))?$")
+
+
+def database() -> Database:
+    """Return the database, or raise a ``ToolError`` that explains the build in progress."""
+    return get_manager().database()
+
+
+def source(db: Database) -> dict[str, Any]:
+    """Return the ``source`` block for answers from ``db``."""
+    return source_block(db.meta(), freshness())
+
+
+def label_ids(connection: sqlite3.Connection, values: Iterable[str]) -> list[int]:
+    """Return the ids of exact label values that exist in the database."""
+    wanted = list(values)
+    if not wanted:
+        return []
+    rows = connection.execute(
+        "SELECT label_id FROM labels WHERE value IN (SELECT value FROM json_each(?))", (json.dumps(wanted),)
+    )
+    return [r[0] for r in rows]
+
+
+def label_map(connection: sqlite3.Connection, ids: Iterable[int | None]) -> dict[int, str]:
+    """Return the text of label ids."""
+    wanted = sorted({i for i in ids if i is not None})
+    if not wanted:
+        return {}
+    rows = connection.execute(
+        "SELECT label_id, value FROM labels WHERE label_id IN (SELECT value FROM json_each(?))", (json.dumps(wanted),)
+    )
+    return dict(rows)
+
+
+def age_group(age_years: float | None) -> str:
+    """Return the age group label for an age in years."""
+    if age_years is None:
+        return "unknown"
+    for low, high, label in AGE_GROUPS:
+        if low <= age_years < high:
+            return label
+    return "unknown"
+
+
+def normalise_date(text: str | None, *, end: bool) -> str | None:
+    """Accept YYYY, YYYY-MM or YYYY-MM-DD and return a full ISO date (the first or last day when partial)."""
+    if text is None or text == "":
+        return None
+    match = _DATE.match(text.strip())
+    if not match:
+        raise ToolError(f"Dates must look like 2019, 2019-06 or 2019-06-30; got {text!r}.")
+    year, month, day = match.group(1), match.group(2), match.group(3)
+    if day:
+        return f"{year}-{month}-{day}"
+    if month:
+        if not end:
+            return f"{year}-{month}-01"
+        import calendar
+
+        return f"{year}-{month}-{calendar.monthrange(int(year), int(month))[1]:02d}"
+    return f"{year}-12-31" if end else f"{year}-01-01"
+
+
+@dataclass
+class Selection:
+    """The products an answer is about."""
+
+    product_ids: list[int]
+    brand_names: list[str]
+    ingredients: list[str]
+    role: str
+    products: list[dict[str, Any]]
+    multi_ingredient_products: int
+
+    def describe(self) -> dict[str, Any]:
+        """Describe the selection for the response."""
+        shown = self.products[:50]
+        data: dict[str, Any] = {
+            "brand_names": self.brand_names,
+            "ingredients": self.ingredients,
+            "role": self.role,
+            "role_note": ROLE_NOTE[self.role],
+            "products_matched": len(self.product_ids),
+            "products": shown,
+        }
+        if len(self.products) > len(shown):
+            data["products_note"] = f"{len(self.products) - len(shown)} more products matched and are counted."
+        return data
+
+
+def _suggest(connection: sqlite3.Connection, column: str, table: str, name: str) -> list[str]:
+    """Offer names that share the longest possible leading part of the longest word in ``name``."""
+    words = [w for w in re.split(r"\W+", name) if len(w) >= 3]
+    if not words:
+        return []
+    word = max(words, key=len)
+    for size in range(len(word), 2, -1):
+        rows = connection.execute(
+            f"SELECT DISTINCT {column} FROM {table} WHERE {column} LIKE ? LIMIT 8", (f"%{word[:size]}%",)
+        ).fetchall()
+        if rows:
+            return [r[0] for r in rows]
+    return []
+
+
+def select_products(
+    connection: sqlite3.Connection,
+    brand_names: list[str] | None,
+    ingredients: list[str] | None,
+    role: str,
+) -> Selection:
+    """Resolve exact brand names and active ingredient names to product ids."""
+    brand_names = [b.strip() for b in brand_names or [] if b.strip()]
+    ingredients = [i.strip() for i in ingredients or [] if i.strip()]
+    if not brand_names and not ingredients:
+        raise ToolError(
+            "Give at least one brand name or active ingredient; use search_products to find the exact names."
+        )
+    if role not in ROLE_NOTE:
+        raise ToolError(f"role must be one of {sorted(ROLE_NOTE)}.")
+    ids: dict[int, str] = {}
+    for name in brand_names:
+        rows = connection.execute(
+            "SELECT drug_product_id, drugname FROM drug_products WHERE drugname = ? COLLATE NOCASE", (name,)
+        ).fetchall()
+        if not rows:
+            hint = _suggest(connection, "drugname", "drug_products", name)
+            raise ToolError(
+                f"No product is named {name!r} in the Canada Vigilance data."
+                + (f" Similar names: {hint}." if hint else "")
+                + " Use search_products to find the exact brand name."
+            )
+        ids.update({r[0]: r[1] for r in rows})
+    for name in ingredients:
+        rows = connection.execute(
+            "SELECT DISTINCT i.drug_product_id, p.drugname FROM drug_product_ingredients i "
+            "JOIN drug_products p USING (drug_product_id) WHERE i.active_ingredient_name = ? COLLATE NOCASE",
+            (name,),
+        ).fetchall()
+        if not rows:
+            hint = _suggest(connection, "active_ingredient_name", "drug_product_ingredients", name)
+            raise ToolError(
+                f"No product lists the active ingredient {name!r}."
+                + (f" Similar ingredients: {hint}." if hint else "")
+                + " Use search_products with search_by='ingredient' to find the exact name."
+            )
+        ids.update({r[0]: r[1] for r in rows})
+    counts = dict(
+        connection.execute(
+            "SELECT drug_product_id, COUNT(DISTINCT active_ingredient_name) FROM drug_product_ingredients "
+            "WHERE drug_product_id IN (SELECT value FROM json_each(?)) GROUP BY drug_product_id",
+            (json.dumps(list(ids)),),
+        )
+    )
+    products = [
+        {"drug_product_id": pid, "brand_name": name, "ingredient_names_listed": counts.get(pid, 0)}
+        for pid, name in sorted(ids.items(), key=lambda kv: (kv[1], kv[0]))
+    ]
+    return Selection(
+        product_ids=sorted(ids),
+        brand_names=brand_names,
+        ingredients=ingredients,
+        role=role,
+        products=products,
+        multi_ingredient_products=sum(1 for c in counts.values() if c > 1),
+    )
+
+
+@dataclass
+class Filters:
+    """Report-level filters shared by the counting tools."""
+
+    date_from: str | None = None
+    date_to: str | None = None
+    date_basis: str = "initial"
+    seriousness: str | None = None
+    sex: str | None = None
+    age_from: float | None = None
+    age_to: float | None = None
+
+    @classmethod
+    def build(
+        cls,
+        date_from: str | None,
+        date_to: str | None,
+        date_basis: str,
+        seriousness: str | None,
+        sex: str | None,
+        age_from: float | None,
+        age_to: float | None,
+    ) -> Filters:
+        """Validate and normalise the filter arguments."""
+        if date_basis not in ("initial", "latest"):
+            raise ToolError("date_basis must be 'initial' or 'latest'.")
+        if seriousness is not None and seriousness not in SERIOUSNESS_LABELS:
+            raise ToolError("seriousness must be 'serious' or 'not_serious'.")
+        if sex is not None and sex not in SEX_LABELS:
+            raise ToolError("sex must be 'female' or 'male'.")
+        start, stop = normalise_date(date_from, end=False), normalise_date(date_to, end=True)
+        if start and stop and start > stop:
+            raise ToolError(f"date_from ({start}) is after date_to ({stop}).")
+        if age_from is not None and age_to is not None and age_from > age_to:
+            raise ToolError("age_from is greater than age_to.")
+        return cls(start, stop, date_basis, seriousness, sex, age_from, age_to)
+
+    @property
+    def date_column(self) -> str:
+        """The report column used for dates and years."""
+        return "date_initial_received" if self.date_basis == "initial" else "date_received"
+
+    def sql(self, connection: sqlite3.Connection, alias: str = "r") -> tuple[str, list[Any]]:
+        """Return a WHERE fragment (starting with AND, or empty) and its parameters."""
+        parts: list[str] = []
+        params: list[Any] = []
+        if self.date_from:
+            parts.append(f"{alias}.{self.date_column} >= ?")
+            params.append(self.date_from)
+        if self.date_to:
+            parts.append(f"{alias}.{self.date_column} <= ?")
+            params.append(self.date_to)
+        if self.seriousness:
+            parts.append(f"{alias}.seriousness_id IN (SELECT value FROM json_each(?))")
+            params.append(json.dumps(label_ids(connection, [SERIOUSNESS_LABELS[self.seriousness]])))
+        if self.sex:
+            parts.append(f"{alias}.gender_id IN (SELECT value FROM json_each(?))")
+            params.append(json.dumps(label_ids(connection, [SEX_LABELS[self.sex]])))
+        if self.age_from is not None:
+            parts.append(f"{alias}.age_years >= ?")
+            params.append(self.age_from)
+        if self.age_to is not None:
+            parts.append(f"{alias}.age_years <= ?")
+            params.append(self.age_to)
+        return ("".join(f" AND {p}" for p in parts), params)
+
+    def describe(self) -> dict[str, Any]:
+        """Describe the filters for the response."""
+        data = {
+            "date_basis": "initial received date" if self.date_basis == "initial" else "latest received date",
+            "date_from": self.date_from,
+            "date_to": self.date_to,
+            "seriousness": self.seriousness,
+            "sex": self.sex,
+            "age_from": self.age_from,
+            "age_to": self.age_to,
+        }
+        return {k: v for k, v in data.items() if v is not None}
+
+
+def selected_reports_sql(
+    connection: sqlite3.Connection, selection: Selection, filters: Filters
+) -> tuple[str, list[Any]]:
+    """Return SQL for the ids of reports that name the selected products in the chosen role and pass the filters."""
+    params: list[Any] = [json.dumps(selection.product_ids)]
+    role_sql = ""
+    if selection.role != "any":
+        role_sql = " AND d.role_id IN (SELECT value FROM json_each(?))"
+        params.append(json.dumps(label_ids(connection, ROLE_LABELS[selection.role])))
+    where, filter_params = filters.sql(connection)
+    sql = (
+        "SELECT r.report_id FROM reports r WHERE r.report_id IN (SELECT d.report_id FROM report_drug d "
+        f"WHERE d.drug_product_id IN (SELECT value FROM json_each(?)){role_sql}){where}"
+    )
+    return sql, params + filter_params
+
+
+def duplicate_summary(connection: sqlite3.Connection, report_ids: list[int]) -> dict[str, Any]:
+    """Count reports flagged as duplicates and the count left when each linked group of duplicates counts once."""
+    duplicate = label_ids(connection, ["Duplicate"])
+    if not report_ids or not duplicate:
+        return {"reports_flagged_as_duplicates": 0, "reports_with_duplicate_groups_collapsed": len(report_ids)}
+    rows = connection.execute(
+        "SELECT l.report_id, o.report_id FROM report_links l LEFT JOIN reports o ON o.report_no = l.report_link_no "
+        "WHERE l.record_type_id = ? AND l.report_id IN (SELECT value FROM json_each(?))",
+        (duplicate[0], json.dumps(report_ids)),
+    ).fetchall()
+    selected = set(report_ids)
+    parent = {r: r for r in selected}
+
+    def find(x: int) -> int:
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    for a, b in rows:
+        if b is not None and b in selected:
+            parent[find(a)] = find(b)
+    return {
+        "reports_flagged_as_duplicates": len({a for a, _ in rows}),
+        "reports_with_duplicate_groups_collapsed": len({find(r) for r in selected}),
+        "duplicates_note": (
+            "Health Canada counts duplicate reports (the same patient and event reported by more than one source) "
+            "separately and flags them; the first count above does the same, so it matches Health Canada's online "
+            "search. The collapsed count treats each group of reports linked as duplicates within this selection as "
+            "one report. Health Canada notes that not all duplicates can be detected."
+        ),
+    }
+
+
+def flag(value: str | None) -> bool | None:
+    """Read a serious-criterion flag: '1' is yes, '2' is no, anything else is not reported."""
+    return {"1": True, "2": False}.get(value or "")
