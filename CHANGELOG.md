@@ -2,6 +2,11 @@
 
 All notable changes to this project are listed here. Versions follow [semantic versioning](https://semver.org/).
 
+## 0.1.2
+
+- Counts leave out reports that have no reaction term, as Health Canada's online search does. In the extract with data to 2026-08-31, 578 reports with a suspect product have no reaction term; 0.1.0 and 0.1.1 counted them, so a count could be higher by the number of such reports for that product (tranylcypromine: 198 before, 197 now, the same as Health Canada's search). `get_report` still returns these reports.
+- `docs/validation.md` lists the new checks, including active ingredients for which Health Canada's search groups ingredients differently from the extract's ingredient lists.
+
 ## 0.1.1
 
 - The package description on PyPI now gives the PyPI install commands; version 0.1.0 still showed the earlier text saying that the package was not on PyPI yet. No change to the code.
