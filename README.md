@@ -6,7 +6,7 @@ An MCP server that gives AI agents product-level report counts and trends from H
 
 The server downloads Health Canada's monthly data extract once, loads it into a local SQLite database and answers from there, so every count is reproducible against a named extract. Its counts follow the rules of Health Canada's own online search and match it exactly on the seven searches in [docs/validation.md](docs/validation.md). Every response carries a `source` block with the extract date, the citation, the licence and Health Canada's caveat.
 
-Status: early development. The package is not on PyPI yet, so the commands below install it from GitHub.
+Status: version 0.1.0 is on [PyPI](https://pypi.org/project/canada-vigilance-mcp/) (released 2026-12-08). The project is young; please report problems as GitHub issues.
 
 ## What the counts mean
 
@@ -17,7 +17,7 @@ Canada Vigilance holds spontaneous reports of suspected adverse reactions sent t
 The first run downloads about 365 MB from Health Canada and builds a database of about 1.3 GB in your user cache folder, which took about two minutes on an Apple M4 laptop. You can do this ahead of time:
 
 ```bash
-uvx --from git+https://github.com/IskakovDamir/canada-vigilance-mcp canada-vigilance-mcp build
+uvx canada-vigilance-mcp build
 ```
 
 If you skip this step, the first tool call starts the build in the background and asks the agent to try again in a few minutes. Set `CANADA_VIGILANCE_MCP_AUTO_BUILD=0` to turn that off, in which case the tools explain how to run the build command instead.
@@ -25,7 +25,7 @@ If you skip this step, the first tool call starts the build in the background an
 With pip, in a virtual environment with Python 3.11 or newer:
 
 ```bash
-pip install git+https://github.com/IskakovDamir/canada-vigilance-mcp
+pip install canada-vigilance-mcp
 canada-vigilance-mcp build
 canada-vigilance-mcp
 ```
@@ -41,7 +41,7 @@ Claude Desktop: add this to `claude_desktop_config.json` (Settings, Developer, E
   "mcpServers": {
     "canada-vigilance": {
       "command": "uvx",
-      "args": ["--from", "git+https://github.com/IskakovDamir/canada-vigilance-mcp", "canada-vigilance-mcp"]
+      "args": ["canada-vigilance-mcp"]
     }
   }
 }
@@ -50,7 +50,7 @@ Claude Desktop: add this to `claude_desktop_config.json` (Settings, Developer, E
 Claude Code:
 
 ```bash
-claude mcp add canada-vigilance -- uvx --from git+https://github.com/IskakovDamir/canada-vigilance-mcp canada-vigilance-mcp
+claude mcp add canada-vigilance -- uvx canada-vigilance-mcp
 ```
 
 Cursor: put the same `mcpServers` block as for Claude Desktop into `.cursor/mcp.json` in your project, or into `~/.cursor/mcp.json` for all projects.
