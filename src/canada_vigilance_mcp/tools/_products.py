@@ -66,6 +66,24 @@ def search_products(
             "FROM drug_product_ingredients WHERE active_ingredient_name LIKE ? ESCAPE '\\' GROUP BY name",
             (pattern,),
         ).fetchall()
+        # Count products named after the ingredient too, as Health Canada's ingredient search does.
+        groups = [
+            (
+                name,
+                json.dumps(
+                    sorted(
+                        set(json.loads(ids))
+                        | {
+                            r[0]
+                            for r in connection.execute(
+                                "SELECT drug_product_id FROM drug_products WHERE drugname = ? COLLATE NOCASE", (name,)
+                            )
+                        }
+                    )
+                ),
+            )
+            for name, ids in groups
+        ]
     results: list[dict[str, Any]] = []
     for name, ids in groups:
         product_ids = json.loads(ids)
@@ -96,8 +114,9 @@ def search_products(
         "notes": [
             "Names are shown in capitals for brand names and lower case for ingredients; the tools match them "
             "without regard to case.",
-            "reports_as_suspect is the number of reports that name any product with this name as suspect, the rule "
-            "Health Canada's online search uses. It is a report count, not incidence or risk.",
+            "reports_as_suspect is the number of reports that name a matching product as suspect, the rule Health "
+            "Canada's online search uses. For an ingredient, the matching products are those that list it and those "
+            "whose brand name is the ingredient name. It is a report count, not incidence or risk.",
         ],
         "source": source(db),
     }

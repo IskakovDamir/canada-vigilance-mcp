@@ -178,10 +178,13 @@ def select_products(
             )
         ids.update({r[0]: r[1] for r in rows})
     for name in ingredients:
+        # Health Canada's online search counts, for an ingredient, the products that list it and the products whose
+        # brand name is the ingredient name (checked on 2026-12-08 against its counts for two ingredients).
         rows = connection.execute(
-            "SELECT DISTINCT i.drug_product_id, p.drugname FROM drug_product_ingredients i "
-            "JOIN drug_products p USING (drug_product_id) WHERE i.active_ingredient_name = ? COLLATE NOCASE",
-            (name,),
+            "SELECT p.drug_product_id, p.drugname FROM drug_products p WHERE p.drug_product_id IN "
+            "(SELECT drug_product_id FROM drug_product_ingredients WHERE active_ingredient_name = ? COLLATE NOCASE) "
+            "OR p.drugname = ? COLLATE NOCASE",
+            (name, name),
         ).fetchall()
         if not rows:
             hint = _suggest(connection, "active_ingredient_name", "drug_product_ingredients", name)
