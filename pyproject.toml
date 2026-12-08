@@ -3,7 +3,7 @@ build-backend = "hatchling.build"
 requires = [ "hatchling" ]
 
 [project]
-name = "canada_vigilance_mcp"
+name = "canada-vigilance-mcp"
 version = "0.0.1"
 description = "MCP server for product-level report counts and trends from Health Canada's Canada Vigilance adverse reaction database"
 readme = "README.md"
@@ -22,10 +22,11 @@ classifiers = [
   "Programming Language :: Python :: 3.13",
 ]
 dependencies = [
-  # for debug logging (referenced from the issue template)
-  # "session-info2",
-  "click",
-  "fastmcp",
+  "certifi>=2024.2.2",
+  "click>=8.1",
+  "httpx>=0.27,<1",
+  "mcp>=2.3,<3",
+  "platformdirs>=4",
 ]
 optional-dependencies.dev = [
   "pre-commit",
@@ -53,11 +54,10 @@ optional-dependencies.test = [
   "pytest-asyncio",
 ]
 # https://docs.pypi.org/project_metadata/#project-urls
-urls.Documentation = "https://canada-vigilance-mcp.readthedocs.io/"
 urls.Homepage = "https://github.com/IskakovDamir/canada-vigilance-mcp"
 urls.Source = "https://github.com/IskakovDamir/canada-vigilance-mcp"
 
-scripts.canada_vigilance_mcp = "canada_vigilance_mcp.main:run_app"
+scripts.canada-vigilance-mcp = "canada_vigilance_mcp.main:run_app"
 
 [tool.hatch.build.targets.wheel]
 packages = [ "src/canada_vigilance_mcp" ]
@@ -141,6 +141,11 @@ python_functions = "test_*"
 xfail_strict = true
 addopts = [
   "--import-mode=importlib", # allow using test files with same name
+]
+asyncio_default_fixture_loop_scope = "function"
+asyncio_mode = "auto"
+markers = [
+  "live: downloads from Health Canada; skipped unless pytest is run with --live",
 ]
 
 [tool.coverage.run]
