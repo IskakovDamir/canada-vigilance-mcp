@@ -10,13 +10,13 @@ Health Canada's caveat applies to these data: the reports describe suspected ass
 
 ## How the subset was cut
 
-Every record is copied byte for byte from the extract. The subset holds 93 reports and every row that refers to them in the report-level files:
+Every record is copied byte for byte from the extract, including the line breaks inside fields and the blank lines that follow them. The subset holds 94 reports and every row that refers to them in the report-level files:
 
 - 4 reports received in each of 1965, 1966, 1967, 1968, 1969, 1999, 2000, 2025 and 2026 (random sample, seed 20261208), to test the two-digit-year century rule;
 - all 41 reports that name GRAVOL (drug product 32661) as a suspect product, a product with reports spread over many years, to test counts and trends;
-- up to 4 reports from each file whose records contain line breaks or double-quote characters inside fields, to test the parser. The script took the first four by report number, and none of them is one of the three records with a line break, so the subset has records with unescaped quotes but none with a line break inside a field (found and corrected on 2026-12-08).
+- up to 4 reports from each file whose records contain line breaks or double-quote characters inside fields, to test the parser. The first cut took the first four by report number, and none of them was one of the three records with a line break, so on 2026-12-08 the subset was extended from the same extract (SHA-256 ab86337068fb1f447d1aea144ce904a6c033ead63cb23523227d5cc63a3187b8) with report 907298215, whose drug 4426739 has a line break in `report_drug.txt` and `report_drug_indication.txt`, and with product 46289, whose name is split over two lines in `drug_products.txt`.
 
-`drug_products.txt` and `drug_product_ingredients.txt` hold the products named in those reports plus 6 products whose records are edge cases. The five `*_lx.txt` lookup files are complete.
+`drug_products.txt` and `drug_product_ingredients.txt` hold the products named in those reports plus 6 products whose records are edge cases and product 46289. The five `*_lx.txt` lookup files are complete.
 
 ## Format facts found while cutting (2026-12-08)
 

@@ -116,6 +116,18 @@ def test_fixture_fields_keep_their_unescaped_quotes():
     assert all(len(r) == len(COLUMNS["drug_product_ingredients"]) for r in quoted)
 
 
+def test_fixture_multiline_records_are_read_whole():
+    # The three records of the 2026-08-31 extract that hold a line break inside a field, each followed by a blank line.
+    with Extract(FIXTURES) as extract:
+        split = {
+            table: [r for r in extract.rows(table) if any("\n" in f for f in r)]
+            for table in ("report_drug", "report_drug_indication", "drug_products")
+        }
+    assert [r[0] for r in split["report_drug"]] == ["4426739"]
+    assert [r[0] for r in split["report_drug_indication"]] == ["4426739"]
+    assert split["drug_products"] == [["46289", "OXYCODONE\nHYDROCHLORIDE"]]
+
+
 def _zip_bytes(files: dict[str, bytes], compression: int) -> bytes:
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", compression=compression) as archive:
@@ -132,7 +144,7 @@ def test_reads_the_nested_zip_as_health_canada_ships_it(tmp_path, compression):
     with Extract(outer) as extract:
         assert extract.inner_name == "cvponline_extract_20260831.zip"
         assert extract.extract_date == date(2026, 8, 31)
-        assert len(list(extract.rows("reports"))) == 93
+        assert len(list(extract.rows("reports"))) == 94
     assert [p.name for p in tmp_path.iterdir()] == ["extract_extrait.zip"]
 
 
