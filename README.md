@@ -4,7 +4,7 @@
 
 An MCP server that gives AI agents product-level report counts and trends from Health Canada's Canada Vigilance Adverse Reaction Online Database: how many reports name a drug or active ingredient, how they spread over years, seriousness, outcome, sex, age and report source, which reaction terms they list, and the full content of single reports.
 
-The server downloads Health Canada's monthly data extract once, loads it into a local SQLite database and answers from there, so every count is reproducible against a named extract. Its counts follow the rules of Health Canada's own online search and match it exactly on the seven searches in [docs/validation.md](docs/validation.md). Every response carries a `source` block with the extract date, the citation, the licence and Health Canada's caveat.
+The server downloads Health Canada's monthly data extract once, loads it into a local SQLite database and answers from there, so every count is reproducible against a named extract. Its counts follow the rules of Health Canada's own online search and match it exactly on every search by brand name in [docs/validation.md](docs/validation.md); for some active ingredients, natural health products above all, Health Canada's search groups ingredients in a way the extract does not show, and the counts can differ (the same file lists the cases). Every response carries a `source` block with the extract date, the citation, the licence and Health Canada's caveat.
 
 Status: version 0.1.0 is on [PyPI](https://pypi.org/project/canada-vigilance-mcp/) (released 2026-12-08). The project is young; please report problems as GitHub issues.
 
@@ -76,6 +76,7 @@ The rules follow Health Canada's online search and were checked against it (see 
 
 - A report counts for a product when it names the product as suspect. `role` can also be `suspect_or_interacting`, `concomitant` or `any`.
 - A brand name selects every product record with that name. An active ingredient selects the products whose ingredient list holds that name and the products whose brand name is that name.
+- A report counts only when it has at least one reaction term, as in Health Canada's search; `get_report` still returns the 578 reports in the 2026-08-31 extract that have none.
 - Years and date filters use the initial received date unless `date_basis="latest"`.
 - Duplicate reports (the same patient and event reported by more than one source) are counted separately, as Health Canada counts them. `summarize_reports` also says how many of the reports carry a duplicate link and how many remain when each group of linked duplicates counts once.
 - Age groups are Health Canada's: neonate, infant, child, adolescent, adult (18 to 65 years inclusive) and elderly.

@@ -13,6 +13,10 @@ CHECKED = [
     ({"ingredients": ["cyclobenzaprine"]}, 685),
     ({"ingredients": ["bisoprolol"]}, 1067),
     ({"brand_names": ["GRAVOL"], "seriousness": "serious", "date_from": "2000-01-01", "date_to": "2019-12-31"}, 230),
+    # Added 2026-12-09: a report without reaction terms names PARNATE, and Health Canada leaves it out.
+    ({"ingredients": ["tranylcypromine"]}, 197),
+    ({"brand_names": ["TNKASE"]}, 166),
+    ({"brand_names": ["TOBRADEX"]}, 24),
     (
         {
             "brand_names": ["TRINTELLIX"],

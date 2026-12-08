@@ -10,7 +10,7 @@ Health Canada's caveat applies to these data: the reports describe suspected ass
 
 ## How the subset was cut
 
-Every record is copied byte for byte from the extract, including the line breaks inside fields and the blank lines that follow them. The subset holds 94 reports and every row that refers to them in the report-level files:
+Every record is copied byte for byte from the extract, including the line breaks inside fields and the blank lines that follow them. The subset holds 95 reports and every row that refers to them in the report-level files:
 
 - 4 reports received in each of 1965, 1966, 1967, 1968, 1969, 1999, 2000, 2025 and 2026 (random sample, seed 20261208), to test the two-digit-year century rule;
 - all 41 reports that name GRAVOL (drug product 32661) as a suspect product, a product with reports spread over many years, to test counts and trends;

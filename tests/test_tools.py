@@ -203,3 +203,14 @@ def test_get_report_links_to_health_canada(db_manager):
     assert get_report("28")["health_canada_url"] == (
         "https://cvp-pcv.hc-sc.gc.ca/arq-rei/report-rapport?id=000000028&lang=eng"
     )
+
+
+def test_a_report_without_reaction_terms_is_not_counted(db_manager):
+    # Report 000099507 (1968) names PARNATE, LIBRIUM and PROSTIGMIN as suspect and has no reaction term in the
+    # extract. Health Canada's online search leaves such reports out (197 tranylcypromine reports shown, 198 in the
+    # extract), so the counts do too, while the report itself can still be read.
+    assert summarize_reports(brand_names=["PARNATE"])["reports"] == 0
+    assert search_products("parnate")["results"][0]["reports_as_suspect"] == 0
+    report = get_report("000099507")
+    assert {p["brand_name"] for p in report["products"]} >= {"PARNATE", "LIBRIUM", "PROSTIGMIN"}
+    assert report["reactions"] == []

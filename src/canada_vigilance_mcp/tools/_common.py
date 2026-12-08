@@ -311,7 +311,12 @@ class Filters:
 def selected_reports_sql(
     connection: sqlite3.Connection, selection: Selection, filters: Filters
 ) -> tuple[str, list[Any]]:
-    """Return SQL for the ids of reports that name the selected products in the chosen role and pass the filters."""
+    """Return SQL for the ids of reports that name the selected products in the chosen role and pass the filters.
+
+    Only reports with at least one reaction term count, as in Health Canada's online search: report 000099507 names
+    PARNATE (tranylcypromine) as suspect but has no reaction term in the 2026-08-31 extract, and the search leaves it
+    out of the 197 tranylcypromine reports it shows (docs/validation.md).
+    """
     params: list[Any] = [json.dumps(selection.product_ids)]
     role_sql = ""
     if selection.role != "any":
@@ -320,7 +325,8 @@ def selected_reports_sql(
     where, filter_params = filters.sql(connection)
     sql = (
         "SELECT r.report_id FROM reports r WHERE r.report_id IN (SELECT d.report_id FROM report_drug d "
-        f"WHERE d.drug_product_id IN (SELECT value FROM json_each(?)){role_sql}){where}"
+        f"WHERE d.drug_product_id IN (SELECT value FROM json_each(?)){role_sql}) "
+        f"AND EXISTS (SELECT 1 FROM reactions x WHERE x.report_id = r.report_id){where}"
     )
     return sql, params + filter_params
 

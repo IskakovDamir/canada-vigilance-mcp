@@ -88,8 +88,9 @@ def search_products(
     for name, ids in groups:
         product_ids = json.loads(ids)
         reports = connection.execute(
-            "SELECT COUNT(DISTINCT report_id) FROM report_drug WHERE drug_product_id IN (SELECT value FROM json_each(?)) "
-            "AND role_id IN (SELECT value FROM json_each(?))",
+            "SELECT COUNT(DISTINCT d.report_id) FROM report_drug d WHERE d.drug_product_id IN "
+            "(SELECT value FROM json_each(?)) AND d.role_id IN (SELECT value FROM json_each(?)) "
+            "AND EXISTS (SELECT 1 FROM reactions x WHERE x.report_id = d.report_id)",
             (ids, suspect),
         ).fetchone()[0]
         entry: dict[str, Any] = {"name": name, "products": len(product_ids), "reports_as_suspect": reports}

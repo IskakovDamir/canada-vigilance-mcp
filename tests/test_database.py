@@ -82,7 +82,7 @@ def test_manager_builds_in_the_background_on_first_use(health_canada):
     assert manager.status.stage == "done"
     database = manager.database()
     assert database.meta()["extract_date"] == "2026-08-31"
-    assert database.connection().execute("SELECT COUNT(*) FROM reports").fetchone()[0] == 94
+    assert database.connection().execute("SELECT COUNT(*) FROM reports").fetchone()[0] == 95
 
 
 def test_manager_reports_a_failed_build_and_retries(health_canada):
