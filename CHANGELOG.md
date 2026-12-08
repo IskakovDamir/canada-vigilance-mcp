@@ -2,6 +2,10 @@
 
 All notable changes to this project are listed here. Versions follow [semantic versioning](https://semver.org/).
 
+## 0.1.1
+
+- The package description on PyPI now gives the PyPI install commands; version 0.1.0 still showed the earlier text saying that the package was not on PyPI yet. No change to the code.
+
 ## 0.1.0 (first release)
 
 - Builds a local SQLite database from Health Canada's Canada Vigilance Adverse Reaction Online Database extract on the user's machine, in the background on first use, with a `build` and a `status` command.

@@ -4,7 +4,7 @@ requires = [ "hatchling" ]
 
 [project]
 name = "canada-vigilance-mcp"
-version = "0.1.0"
+version = "0.1.1"
 description = "MCP server for product-level report counts and trends from Health Canada's Canada Vigilance adverse reaction database"
 readme = "README.md"
 license = { file = "LICENSE" }
