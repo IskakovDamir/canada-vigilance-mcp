@@ -10,6 +10,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 
 from canada_vigilance_mcp.mcp import mcp
 from canada_vigilance_mcp.tools._common import (
+    AGE_GROUP_DEFINITIONS,
     DateBasis,
     Filters,
     Role,
@@ -109,11 +110,13 @@ def summarize_reports(
     rows = connection.execute(
         "SELECT r.report_id, r.date_initial_received, r.date_received, r.seriousness_id, r.outcome_id, r.gender_id, "
         "r.age_years, r.source_id, r.report_type_id, r.reporter_type_id, r.death, r.life_threatening, "
-        "r.hospitalization, r.disability, r.congenital_anomaly, r.other_medically_important "
+        "r.hospitalization, r.disability, r.congenital_anomaly, r.other_medically_important, r.age, r.age_unit_id "
         f"FROM reports r WHERE r.report_id IN ({sql})",
         params,
     ).fetchall()
-    labels = label_map(connection, (i for row in rows for i in (row[3], row[4], row[5], row[7], row[8], row[9])))
+    labels = label_map(
+        connection, (i for row in rows for i in (row[3], row[4], row[5], row[7], row[8], row[9], row[17]))
+    )
 
     def text(label: int | None) -> str:
         return labels.get(label, "not reported") if label is not None else "not reported"
@@ -129,7 +132,7 @@ def summarize_reports(
         counters["seriousness"][text(row[3])] += 1
         counters["outcome"][text(row[4])] += 1
         counters["sex"][text(row[5])] += 1
-        counters["age_group"][age_group(row[6])] += 1
+        counters["age_group"][age_group(row[6], row[16], labels.get(row[17]))] += 1
         counters["report_source"][text(row[7])] += 1
         counters["report_type"][text(row[8])] += 1
         counters["reporter_type"][text(row[9])] += 1
@@ -148,6 +151,11 @@ def summarize_reports(
             "combination products. For a combination product, Health Canada notes that it may not be possible to "
             "tell which ingredient, if any, was responsible for a reaction."
         )
+    notes.append(
+        "Age groups follow Health Canada's glossary: "
+        + "; ".join(f"{k}, {v}" for k, v in AGE_GROUP_DEFINITIONS.items())
+        + ". Reports without an age are counted as unknown."
+    )
     notes.append(
         "serious_criteria counts reports that mark each criterion; a report can mark several, and older reports "
         "often mark none even when serious."

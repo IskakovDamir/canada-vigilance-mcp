@@ -33,16 +33,15 @@ ROLE_NOTE = {
 }
 SERIOUSNESS_LABELS = {"serious": "Serious", "not_serious": "Not Serious"}
 SEX_LABELS = {"female": "Female", "male": "Male"}
-AGE_GROUPS: tuple[tuple[float, float, str], ...] = (
-    (0, 2, "under 2"),
-    (2, 12, "2-11"),
-    (12, 18, "12-17"),
-    (18, 45, "18-44"),
-    (45, 65, "45-64"),
-    (65, 75, "65-74"),
-    (75, 85, "75-84"),
-    (85, float("inf"), "85 and over"),
-)
+# Health Canada's age groups, from the glossary of the online database (checked 2026-12-08).
+AGE_GROUP_DEFINITIONS = {
+    "neonate": "more than 0 and up to 25 days",
+    "infant": "more than 25 days and less than 1 year",
+    "child": "1 year to less than 13 years",
+    "adolescent": "13 to less than 18 years",
+    "adult": "18 to 65 years inclusive",
+    "elderly": "more than 65 years",
+}
 _DATE = re.compile(r"^(\d{4})(?:-(\d{2}))?(?:-(\d{2}))?$")
 
 
@@ -78,14 +77,28 @@ def label_map(connection: sqlite3.Connection, ids: Iterable[int | None]) -> dict
     return dict(rows)
 
 
-def age_group(age_years: float | None) -> str:
-    """Return the age group label for an age in years."""
-    if age_years is None:
+def age_group(age_years: float | None, age: float | None = None, unit: str | None = None) -> str:
+    """Place a patient in Health Canada's age groups; ages under a month use the reported unit when it is finer."""
+    fine = {"Hours": 1 / 24, "Days": 1.0, "Weeks": 7.0}
+    if unit in fine and age is not None and age > 0:
+        days = age * fine[unit]
+    elif age_years is not None and age_years > 0:
+        days = age_years * 365.25
+    else:
         return "unknown"
-    for low, high, label in AGE_GROUPS:
-        if low <= age_years < high:
-            return label
-    return "unknown"
+    if days <= 25:
+        return "neonate"
+    if age_years is None:
+        return "infant" if days < 365 else "unknown"
+    if age_years < 1:
+        return "infant"
+    if age_years < 13:
+        return "child"
+    if age_years < 18:
+        return "adolescent"
+    if age_years <= 65:
+        return "adult"
+    return "elderly"
 
 
 def normalise_date(text: str | None, *, end: bool) -> str | None:
