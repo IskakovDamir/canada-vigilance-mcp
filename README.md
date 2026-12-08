@@ -1,5 +1,7 @@
 # canada-vigilance-mcp
 
+<!-- mcp-name: io.github.IskakovDamir/canada-vigilance-mcp -->
+
 An MCP server that gives AI agents product-level report counts and trends from Health Canada's Canada Vigilance Adverse Reaction Online Database: how many reports name a drug or active ingredient, how they spread over years, seriousness, outcome, sex, age and report source, which reaction terms they list, and the full content of single reports.
 
 The server downloads Health Canada's monthly data extract once, loads it into a local SQLite database and answers from there, so every count is reproducible against a named extract. Its counts follow the rules of Health Canada's own online search and match it exactly on the seven searches in [docs/validation.md](docs/validation.md). Every response carries a `source` block with the extract date, the citation, the licence and Health Canada's caveat.

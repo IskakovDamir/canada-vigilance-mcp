@@ -1,0 +1,21 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.IskakovDamir/canada-vigilance-mcp",
+  "title": "Canada Vigilance",
+  "description": "Health Canada's Canada Vigilance adverse reaction reports, counted as Health Canada counts them",
+  "repository": {
+    "url": "https://github.com/IskakovDamir/canada-vigilance-mcp",
+    "source": "github"
+  },
+  "version": "0.1.0",
+  "packages": [
+    {
+      "registryType": "pypi",
+      "identifier": "canada-vigilance-mcp",
+      "version": "0.1.0",
+      "transport": {
+        "type": "stdio"
+      }
+    }
+  ]
+}
