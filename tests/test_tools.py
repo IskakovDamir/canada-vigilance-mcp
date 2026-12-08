@@ -174,3 +174,32 @@ def test_ingredient_selection_adds_products_named_after_the_ingredient(db_manage
     product_id, name = rows[0]
     result = summarize_reports(ingredients=[name], role="any")
     assert product_id in {p["drug_product_id"] for p in result["selection"]["products"]}
+
+
+@pytest.mark.parametrize(
+    ("age_years", "age", "unit", "group"),
+    [
+        (None, None, None, "unknown"),
+        (0.0, 0.0, "Years", "unknown"),
+        (0.0, 3.0, "Hours", "neonate"),
+        (0.068, 25.0, "Days", "neonate"),
+        (0.071, 26.0, "Days", "infant"),
+        (0.5, 6.0, "Months", "infant"),
+        (1.0, 1.0, "Years", "child"),
+        (12.9, 12.9, "Years", "child"),
+        (13.0, 13.0, "Years", "adolescent"),
+        (18.0, 18.0, "Years", "adult"),
+        (65.0, 65.0, "Years", "adult"),
+        (65.5, 65.5, "Years", "elderly"),
+    ],
+)
+def test_health_canada_age_groups(age_years, age, unit, group):
+    from canada_vigilance_mcp.tools._common import age_group
+
+    assert age_group(age_years, age, unit) == group
+
+
+def test_get_report_links_to_health_canada(db_manager):
+    assert get_report("28")["health_canada_url"] == (
+        "https://cvp-pcv.hc-sc.gc.ca/arq-rei/report-rapport?id=000000028&lang=eng"
+    )
