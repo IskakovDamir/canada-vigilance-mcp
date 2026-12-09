@@ -79,7 +79,8 @@ def summarize_reports(
     'latest'. `reaction_terms` keeps only reports that list one of them; give exact MedDRA preferred terms or
     system organ classes as `search_reaction_terms` returns them.
 
-    Counts are numbers of reports, not patients, incidence or risk, and must not be used to compare products.
+    Counts are numbers of reports. They do not give numbers of patients, incidence or risk, and they must not be
+    used to compare products.
 
     Parameters
     ----------

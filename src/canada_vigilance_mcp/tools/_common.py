@@ -33,8 +33,8 @@ ROLE_LABELS: dict[str, tuple[str, ...]] = {
 ROLE_NOTE = {
     "suspect": "Products counted where the report names them as suspect, as Health Canada's online search does.",
     "suspect_or_interacting": "Products counted where the report names them as suspect or interacting.",
-    "concomitant": "Products counted where the report names them as concomitant (taken at the same time, not "
-    "suspected by the reporter).",
+    "concomitant": "Products counted where the report names them as concomitant, which means taken at the same time "
+    "without being suspected by the reporter.",
     "any": "Products counted in any role, including concomitant products and drugs used to treat the reaction.",
 }
 SERIOUSNESS_LABELS = {"serious": "Serious", "not_serious": "Not Serious"}
