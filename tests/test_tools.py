@@ -426,6 +426,18 @@ def test_get_report_reads_an_e2b_number_in_any_form(db_manager, number):
     assert get_report(number)["report"]["report_no"] == "E2B_02059300"
 
 
+def test_get_report_reads_bare_digits_as_the_nine_digit_number_and_names_the_e2b_twin(db_manager):
+    # 43,151 E2B numbers of the 2026-08-31 extract have digits that are also a nine-digit report number.
+    result = get_report("701188")
+    assert result["report"]["report_no"] == "000701188"
+    assert any("A different report is numbered E2B_00701188" in n for n in result["notes"])
+    twin = get_report("e2b-00701188")
+    assert twin["report"]["report_no"] == "E2B_00701188"
+    assert [p["brand_name"] for p in twin["products"]] == ["MOVANTIK"]
+    assert not any("A different report" in n for n in twin["notes"])
+    assert not any("A different report" in n for n in get_report("28")["notes"])
+
+
 def test_get_report_error_states_both_forms_of_a_report_number(db_manager):
     with pytest.raises(ToolError, match=r"nine digits such as 000000028.*E2B_ followed by eight digits"):
         get_report("E2B_99999999")

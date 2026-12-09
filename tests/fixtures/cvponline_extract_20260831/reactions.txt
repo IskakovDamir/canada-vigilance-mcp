@@ -491,3 +491,4 @@
 "70118801"$"701188"$""$""$""$"Rash macular"$"Rash maculeux"$"Skin and subcutaneous tissue disorders"$"Affections de la peau et du tissu sous-cutané"$"v.29.1"
 "104976001"$"1049760"$"5"$"Days"$"Jour(s)"$"Neutropenia"$"Neutropénie"$"Blood and lymphatic system disorders"$"Affections hématologiques et du système lymphatique"$"v.29.1"
 "90205930001"$"902059300"$""$""$""$"Death"$"Mort"$"General disorders and administration site conditions"$"Troubles généraux et anomalies au site d'administration"$"v.29.1"
+"90070118801"$"900701188"$""$""$""$"Abdominal discomfort"$"Gêne abdominale"$"Gastrointestinal disorders"$"Affections gastro-intestinales"$"v.29.1"

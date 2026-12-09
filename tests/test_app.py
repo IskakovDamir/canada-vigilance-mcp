@@ -56,7 +56,7 @@ def test_cli_build_from_a_local_file_and_status(tmp_path, health_canada):
     runner = CliRunner()
     result = runner.invoke(run_app, ["build", "--from-file", str(local)])
     assert result.exit_code == 0, result.output
-    assert "data to 2026-08-31): 99 reports" in result.output
+    assert "data to 2026-08-31): 100 reports" in result.output
     # Before 0.1.4 the first progress line of a build was "not started".
     assert "not started" not in result.output
     status = runner.invoke(run_app, ["status"])

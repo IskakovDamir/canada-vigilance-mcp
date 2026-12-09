@@ -248,3 +248,4 @@ HYDROCHLORIDE"$"Product used for unknown indication"$"Produit utilisé pour une 
 "497379"$"1049760"$"28244"$"CEFOTAXIME"$"Gastroenteritis"$"Gastroentérite"
 "2820102"$"701188"$"28244"$"CEFOTAXIME"$"Infection"$"Infection"
 "497380"$"1049760"$"28244"$"CEFOTAXIME"$"Gastroenteritis"$"Gastroentérite"
+"3116944"$"900701188"$"14597"$"MOVANTIK"$"Product used for unknown indication"$"Produit utilisé pour une indication inconnue"
