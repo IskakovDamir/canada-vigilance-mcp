@@ -31,6 +31,13 @@ COUNT_NOTE = (
     "These are numbers of reports of suspected reactions sent to Health Canada. They are not numbers of patients "
     "with the reaction, not incidence and not risk, and they must not be used to compare products."
 )
+INGREDIENT_GROUP_NOTE = (
+    "With group_by='ingredient' a report counts for an ingredient as in summarize_reports and in Health Canada's "
+    "online search: the name of a product on the report, in capitals, is the name of a product record that lists "
+    "the ingredient. Ingredient names that select the same product names always have the same count and share one "
+    "row, with the other names in names_with_same_products. They are synonyms of the ingredient or the other "
+    "ingredients of products that exist only as a combination."
+)
 SERIOUS_CRITERIA = (
     ("death", "death"),
     ("life_threatening", "life_threatening"),
@@ -305,7 +312,9 @@ def products_for_reaction(
     reaction_terms : list[str]
         Exact MedDRA preferred terms, for example ["Serotonin syndrome"]. Reports listing any of them count.
     group_by : str
-        'brand_name' (default) or 'ingredient'.
+        'brand_name' (default) or 'ingredient'. With 'ingredient' each count equals what `summarize_reports` gives
+        for that ingredient and the reaction terms, and ingredient names that select the same product names share
+        one row, with the other names in `names_with_same_products`.
     role : str
         'suspect' (default), 'suspect_or_interacting', 'concomitant' or 'any'.
     limit : int
@@ -338,28 +347,49 @@ def products_for_reaction(
     total = connection.execute(f"SELECT COUNT(*) FROM ({reports_sql})", params).fetchone()[0]
     role_sql, role_params = role_filter(connection, role)
     if group_by == "brand_name":
-        name_sql = "UPPER(p.drugname)"
-        join = "JOIN drug_products p ON p.drug_product_id = d.drug_product_id"
+        rows = connection.execute(
+            "SELECT UPPER(p.drugname) AS name, COUNT(DISTINCT d.report_id) AS n FROM report_drug d "
+            "JOIN drug_products p ON p.drug_product_id = d.drug_product_id "
+            f"WHERE d.report_id IN ({reports_sql}){role_sql} GROUP BY name ORDER BY n DESC, name LIMIT ?",
+            [*params, *role_params, limit],
+        ).fetchall()
+        products = [{"brand_name": r[0], "reports": r[1]} for r in rows]
     else:
-        name_sql = "LOWER(i.active_ingredient_name)"
-        join = "JOIN drug_product_ingredients i ON i.drug_product_id = d.drug_product_id"
-    rows = connection.execute(
-        f"SELECT {name_sql} AS name, COUNT(DISTINCT d.report_id) AS n FROM report_drug d {join} "
-        f"WHERE d.report_id IN ({reports_sql}){role_sql} GROUP BY name ORDER BY n DESC, name LIMIT ?",
-        [*params, *role_params, limit],
-    ).fetchall()
+        # The same rule as for an ingredient in summarize_reports: the product name of the report row, in
+        # capitals, is the product name of an ingredient list row. Ingredient names that select the same product
+        # names always get the same count, so each such group is one row.
+        rows = connection.execute(
+            "SELECT i.ingredient, g.group_id, COUNT(DISTINCT d.report_id) AS n FROM report_drug d "
+            "JOIN ingredient_group_products g ON g.drugname = UPPER(d.drugname) "
+            "JOIN ingredient_groups i ON i.group_id = g.group_id AND i.position = 0 "
+            f"WHERE d.report_id IN ({reports_sql}){role_sql} GROUP BY g.group_id ORDER BY n DESC, i.ingredient LIMIT ?",
+            [*params, *role_params, limit],
+        ).fetchall()
+        products = []
+        for ingredient, group_id, reports in rows:
+            others = [
+                r[0]
+                for r in connection.execute(
+                    "SELECT ingredient FROM ingredient_groups WHERE group_id = ? AND position > 0 ORDER BY position",
+                    (group_id,),
+                )
+            ]
+            entry: dict[str, Any] = {"ingredient": ingredient, "reports": reports}
+            if others:
+                entry["names_with_same_products"] = others
+            products.append(entry)
     return {
         "reaction_terms": terms,
         "filters": filters.describe(),
         "role": role,
         "group_by": group_by,
         "reports_listing_reaction": total,
-        "products": [{group_by: r[0], "reports": r[1]} for r in rows],
+        "products": products,
         "notes": [
             COUNT_NOTE,
             "A report can name several products, so the counts add up to more than the number of reports. Brand "
-            "names are grouped without regard to case. The extract lists synonyms of some ingredients as separate "
-            "ingredient names, so with group_by='ingredient' one product can appear under several names.",
+            "names are grouped without regard to case.",
+            *([INGREDIENT_GROUP_NOTE] if group_by == "ingredient" else []),
             "Do not rank products by risk from these counts: Health Canada's caveat says numerical comparisons "
             "should not be made between reactions associated with different health products.",
         ],

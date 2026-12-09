@@ -124,6 +124,33 @@ def test_products_for_reaction(db_manager):
         products_for_reaction(["Vomitting"])
 
 
+def test_products_for_reaction_by_ingredient_uses_the_ingredient_rule_and_joins_synonyms(db_manager):
+    # Health Canada's search shows 28 reports for oxycodone with Serotonin syndrome, and so does summarize_reports;
+    # versions up to 0.1.3 gave 16 here and listed each synonym as a row of its own. In the fixtures report
+    # 000701188 lists Rash macular and names CEFOTAXIME and METRONIDAZOLE 5 MG/ML INJECTION as suspect.
+    result = products_for_reaction(["Rash macular"], group_by="ingredient", limit=200)
+    rows = {p["ingredient"]: p for p in result["products"]}
+    assert rows["cefotaxime"]["reports"] == 1
+    assert rows["cefotaxime"]["names_with_same_products"] == ["cefodizime sodium", "cefodizime", "cefodizime disodium"]
+    assert rows["metronidazole"]["names_with_same_products"] == ["metronidazol", "metronidazolum"]
+    assert "cefodizime" not in rows
+    assert any("names_with_same_products" in n for n in result["notes"])
+    for row in result["products"]:
+        for name in [row["ingredient"], *row.get("names_with_same_products", [])]:
+            same = summarize_reports(ingredients=[name], reaction_terms=["Rash macular"])
+            assert same["reports"] == row["reports"], name
+
+
+def test_products_for_reaction_by_ingredient_agrees_with_summarize_reports_for_every_row(db_manager):
+    result = products_for_reaction(["Vomiting"], group_by="ingredient", limit=200)
+    assert result["products"]
+    counts = [p["reports"] for p in result["products"]]
+    assert counts == sorted(counts, reverse=True)
+    for row in result["products"]:
+        same = summarize_reports(ingredients=[row["ingredient"]], reaction_terms=["Vomiting"])
+        assert same["reports"] == row["reports"], row["ingredient"]
+
+
 def test_get_report_by_number(db_manager):
     result = get_report("28")
     report = result["report"]
