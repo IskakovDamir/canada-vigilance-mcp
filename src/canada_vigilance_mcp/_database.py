@@ -2,7 +2,8 @@
 
 The first tool call on a machine without a database starts a build in a background thread and answers with its
 progress, so the agent is not left waiting on a 365 MB download. ``canada-vigilance-mcp build`` does the same in a
-terminal beforehand. A lock file keeps two processes from building at once.
+terminal beforehand. A lock file keeps two processes from building at once, and a lock left by a process that no
+longer exists is taken over.
 """
 
 from __future__ import annotations
@@ -57,25 +58,68 @@ class BuildInProgress(ToolError):
     """Another process or thread is building the database."""
 
 
+def _process_alive(pid: int) -> bool | None:
+    """Say whether a process with this id exists, or ``None`` where that cannot be asked safely."""
+    if os.name != "posix" or pid <= 0:
+        return None
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return None
+    return True
+
+
 class BuildLock:
-    """A lock file that marks a running build; a lock not touched for 15 minutes is treated as abandoned."""
+    """A lock file that marks a running build and holds the id and start time of the building process.
+
+    A lock whose process no longer exists is taken over at once, so a build that was killed does not block the next
+    one. Where the process cannot be checked, or its id now belongs to another program, a lock that has not been
+    touched for 15 minutes is treated as abandoned.
+    """
 
     def __init__(self, folder: Path) -> None:
         folder.mkdir(parents=True, exist_ok=True)
         self.path = folder / LOCK_FILE
+
+    def holder(self) -> dict[str, Any] | None:
+        """Return the process id, start time and idle seconds of a build in progress, or ``None`` if there is none."""
+        try:
+            idle = time.time() - self.path.stat().st_mtime
+            text = self.path.read_text()
+        except OSError:
+            return None
+        try:
+            info = json.loads(text)
+            pid = int(info["pid"])
+        except (ValueError, TypeError, KeyError):
+            info, pid = {}, None
+        if idle > LOCK_STALE_AFTER or (pid is not None and _process_alive(pid) is False):
+            return None
+        return {"pid": pid, "started_at": info.get("started_at"), "idle_seconds": int(idle)}
+
+    def describe(self, holder: dict[str, Any]) -> str:
+        """Describe a build in progress in one clause."""
+        return (
+            f"process {holder['pid']}, started {holder['started_at']}, last progress {holder['idle_seconds']} s ago, "
+            f"lock file {self.path}"
+        )
 
     def __enter__(self) -> BuildLock:
         for _ in range(2):
             try:
                 fd = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
             except FileExistsError:
-                age = time.time() - self.path.stat().st_mtime
-                if age > LOCK_STALE_AFTER:
+                holder = self.holder()
+                if holder is None:
                     self.path.unlink(missing_ok=True)
                     continue
                 raise BuildInProgress(
-                    f"Another build of the Canada Vigilance database is running (lock file {self.path}, "
-                    f"last active {int(age)} s ago). Wait for it to finish."
+                    f"Another build of the Canada Vigilance database is running ({self.describe(holder)}). "
+                    "Wait for it to finish."
                 ) from None
             with os.fdopen(fd, "w") as handle:
                 json.dump({"pid": os.getpid(), "started_at": utc_now()}, handle)
@@ -302,6 +346,13 @@ class Manager:
                     "terminal once (it downloads about 365 MB from Health Canada and takes a few minutes)."
                 )
             running = self._thread is not None and self._thread.is_alive()
+            lock = BuildLock(path.parent)
+            holder = None if running else lock.holder()
+            if holder is not None:
+                raise ToolError(
+                    f"Another process is building the Canada Vigilance database ({lock.describe(holder)}). "
+                    "Call the tool again in a few minutes."
+                )
             if not running and self.status.stage == "failed":
                 message = f"The last attempt to build the database failed: {self.status.error}. Retrying now."
                 self._start_build()

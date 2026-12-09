@@ -1,5 +1,7 @@
 import json
 import os
+import subprocess
+import sys
 import time
 from collections import namedtuple
 
@@ -72,6 +74,62 @@ def test_lock_blocks_a_second_build_and_expires_when_abandoned(isolated_cache):
     with BuildLock(isolated_cache):
         assert json.loads(lock.read_text())["pid"] == os.getpid()
     assert not lock.exists()
+
+
+def _finished_process_id() -> int:
+    """Return the id of a process that has already exited."""
+    process = subprocess.Popen([sys.executable, "-c", "pass"])
+    process.wait()
+    return process.pid
+
+
+def test_a_lock_left_by_a_killed_process_is_taken_over_at_once(isolated_cache, health_canada):
+    # Before 0.1.4 a lock left by a killed build blocked every build for 15 minutes.
+    lock = isolated_cache / "build.lock"
+    isolated_cache.mkdir(parents=True, exist_ok=True)
+    lock.write_text(json.dumps({"pid": _finished_process_id(), "started_at": "2026-12-09T00:00:00Z"}))
+    assert BuildLock(isolated_cache).holder() is None
+    meta = build(http=health_canada.client())
+    assert meta["extract_date"] == "2026-08-31"
+    assert not lock.exists()
+
+
+def test_a_lock_of_a_running_process_names_that_process(isolated_cache):
+    lock = isolated_cache / "build.lock"
+    isolated_cache.mkdir(parents=True, exist_ok=True)
+    lock.write_text(json.dumps({"pid": os.getppid(), "started_at": "2026-12-09T00:00:00Z"}))
+    holder = BuildLock(isolated_cache).holder()
+    assert holder["pid"] == os.getppid() and holder["idle_seconds"] < 60
+    with pytest.raises(
+        BuildInProgress, match=rf"Another build .* is running \(process {os.getppid()}, started 2026-12-09"
+    ):
+        BuildLock(isolated_cache).__enter__()
+    assert lock.exists()
+
+
+def test_manager_says_that_another_process_is_building(isolated_cache, health_canada):
+    # Before 0.1.4 the answer was "The last attempt to build the database failed ... Retrying now."
+    isolated_cache.mkdir(parents=True, exist_ok=True)
+    (isolated_cache / "build.lock").write_text(json.dumps({"pid": os.getppid(), "started_at": "2026-12-09T00:00:00Z"}))
+    manager = Manager(http=health_canada.client())
+    for _ in range(2):
+        with pytest.raises(
+            ToolError, match=rf"Another process is building .*process {os.getppid()}.*Call the tool again"
+        ):
+            manager.database()
+    assert manager._thread is None and manager.status.stage == "not started"
+    assert health_canada.requests == []
+
+
+def test_manager_builds_when_the_lock_belongs_to_a_killed_process(isolated_cache, health_canada):
+    isolated_cache.mkdir(parents=True, exist_ok=True)
+    (isolated_cache / "build.lock").write_text(json.dumps({"pid": _finished_process_id(), "started_at": "x"}))
+    manager = Manager(http=health_canada.client())
+    with pytest.raises(ToolError, match="has started building it"):
+        manager.database()
+    manager._thread.join(timeout=30)
+    assert manager.status.stage == "done"
+    assert manager.database().meta()["extract_date"] == "2026-08-31"
 
 
 def test_manager_builds_in_the_background_on_first_use(health_canada):
