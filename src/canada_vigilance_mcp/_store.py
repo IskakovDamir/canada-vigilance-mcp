@@ -455,7 +455,7 @@ def build_database(
         connection.commit()
         for number, statement in enumerate(INDEXES, 1):
             if progress is not None:
-                progress("indexing", number)
+                progress(f"building index {number} of {len(INDEXES)}", 0)
             connection.execute(statement)
         connection.execute("ANALYZE")
         integrity = {

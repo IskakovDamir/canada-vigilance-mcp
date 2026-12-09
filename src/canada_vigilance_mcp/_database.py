@@ -217,7 +217,8 @@ def build(
     with BuildLock(folder) as lock:
 
         def progress(stage: str, count: int) -> None:
-            status.stage, status.detail, status.updated = "loading", f"{stage}: {count:,} rows", time.monotonic()
+            detail = f"{stage}: {count:,} rows" if count else stage
+            status.stage, status.detail, status.updated = "loading", detail, time.monotonic()
             lock.heartbeat()
 
         if from_file is not None:

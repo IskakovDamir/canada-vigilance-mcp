@@ -8,7 +8,11 @@ import click
 from .tools import *  # noqa: F403 import all tools to register them
 
 
-@click.group(name="canada-vigilance-mcp", invoke_without_command=True)
+@click.group(
+    name="canada-vigilance-mcp",
+    invoke_without_command=True,
+    context_settings={"help_option_names": ["-h", "--help"]},
+)
 @click.option(
     "-t",
     "--transport",
@@ -20,7 +24,7 @@ from .tools import *  # noqa: F403 import all tools to register them
 )
 @click.option("-p", "--port", "port", type=int, default=8000, envvar="MCP_PORT", help="Port for streamable HTTP.")
 @click.option(
-    "-h", "--host", "hostname", type=str, default="127.0.0.1", envvar="MCP_HOSTNAME", help="Host for streamable HTTP."
+    "--host", "hostname", type=str, default="127.0.0.1", envvar="MCP_HOSTNAME", help="Host for streamable HTTP."
 )
 @click.option("-v", "--version", "version", is_flag=True, help="Print the package version and exit.")
 @click.pass_context
@@ -61,7 +65,7 @@ def build_command(force: bool, keep_zip: bool, from_file: Path | None) -> None:
 
     from canada_vigilance_mcp._database import BuildStatus, build, cache_dir
 
-    status = BuildStatus()
+    status = BuildStatus(stage="starting")
     result: dict = {}
 
     def work() -> None:

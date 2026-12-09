@@ -57,9 +57,27 @@ def test_cli_build_from_a_local_file_and_status(tmp_path, health_canada):
     result = runner.invoke(run_app, ["build", "--from-file", str(local)])
     assert result.exit_code == 0, result.output
     assert "data to 2026-08-31): 99 reports" in result.output
+    # Before 0.1.4 the first progress line of a build was "not started".
+    assert "not started" not in result.output
     status = runner.invoke(run_app, ["status"])
     assert status.exit_code == 0
     assert '"extract_date": "2026-08-31"' in status.output
+
+
+def test_cli_dash_h_shows_help_and_host_keeps_its_long_option():
+    # Before 0.1.4 -h was the short form of --host, so `canada-vigilance-mcp -h` ended with an error.
+    from click.testing import CliRunner
+
+    from canada_vigilance_mcp.main import run_app
+
+    runner = CliRunner()
+    for arguments in (["-h"], ["--help"], ["build", "-h"]):
+        result = runner.invoke(run_app, arguments)
+        assert result.exit_code == 0, result.output
+        assert result.output.startswith("Usage:")
+    assert "--host TEXT" in runner.invoke(run_app, ["-h"]).output
+    version = runner.invoke(run_app, ["--host", "0.0.0.0", "--version"])
+    assert version.exit_code == 0 and version.output.strip()
 
 
 def test_cli_status_without_a_database():
