@@ -1,5 +1,5 @@
-blank_issues_enabled: false
+blank_issues_enabled: true
 contact_links:
-  - name: Scverse Community Forum
-    url: https://discourse.scverse.org/
-    about: If you have questions about “How to do X”, please ask them here.
+  - name: Health Canada's online search
+    url: https://cvp-pcv.hc-sc.gc.ca/arq-rei/?lang=eng
+    about: The counts of this server are checked against this search. Please look up the number there before you report a difference.
