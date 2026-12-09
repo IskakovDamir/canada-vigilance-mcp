@@ -19,8 +19,8 @@ from typing import Any
 
 from canada_vigilance_mcp._extract import COLUMNS, Extract, parse_date, to_int
 
-# Version 2 (package 0.1.4) adds the index on the product name in capitals, the reaction term table and the
-# ingredient group tables. A database with another version is rebuilt.
+# Version 2 (package 0.1.4) adds the indexes on the product name in capitals and on the system organ class, the
+# reaction term table and the ingredient group tables. A database with another version is rebuilt.
 SCHEMA_VERSION = 2
 FIRST_DATE = "1965-01-01"
 
@@ -103,7 +103,7 @@ CREATE TABLE report_drug_indication (
 CREATE TABLE report_links (report_link_id INTEGER, report_id INTEGER, record_type_id INTEGER, report_link_no TEXT);
 CREATE TABLE literature_reference (report_id INTEGER, report_no TEXT, version_no INTEGER, seq INTEGER, reference TEXT);
 CREATE TABLE lookups (lookup TEXT, id INTEGER, code TEXT, english TEXT, french TEXT);
-CREATE TABLE reaction_terms (level TEXT, label_id INTEGER, term TEXT, reports INTEGER);
+CREATE TABLE reaction_terms (level TEXT, label_id INTEGER, term TEXT, soc_id INTEGER, reports INTEGER);
 CREATE TABLE ingredient_groups (group_id INTEGER, position INTEGER, ingredient TEXT);
 CREATE TABLE ingredient_group_products (group_id INTEGER, drugname TEXT);
 """
@@ -130,6 +130,7 @@ INDEXES = (
     "CREATE INDEX idx_report_drug_report ON report_drug (report_id)",
     "CREATE INDEX idx_reactions_report ON reactions (report_id)",
     "CREATE INDEX idx_reactions_pt ON reactions (pt_id, report_id)",
+    "CREATE INDEX idx_reactions_soc ON reactions (soc_id, report_id)",
     "CREATE INDEX idx_products_name ON drug_products (drugname COLLATE NOCASE)",
     "CREATE INDEX idx_products_id ON drug_products (drug_product_id)",
     "CREATE INDEX idx_ingredients_product ON drug_product_ingredients (drug_product_id)",
@@ -365,12 +366,12 @@ def _derive_reaction_terms(connection: sqlite3.Connection) -> None:
     """Fill ``reaction_terms`` with every preferred term and system organ class and its number of reports.
 
     The number is the count of reports that list the term and have an initial received date, which is what the
-    counting tools give for the term with no other filter.
+    counting tools give for the term with no other filter. A preferred term also carries its system organ class.
     """
-    for level, column in (("preferred_term", "pt_id"), ("system_organ_class", "soc_id")):
+    for level, column, soc in (("preferred_term", "pt_id", "MIN(x.soc_id)"), ("system_organ_class", "soc_id", "NULL")):
         connection.execute(
-            f"INSERT INTO reaction_terms SELECT ?, x.{column}, l.value, COUNT(DISTINCT x.report_id) FROM reactions x "
-            f"JOIN labels l ON l.label_id = x.{column} JOIN reports r ON r.report_id = x.report_id "
+            f"INSERT INTO reaction_terms SELECT ?, x.{column}, l.value, {soc}, COUNT(DISTINCT x.report_id) "
+            f"FROM reactions x JOIN labels l ON l.label_id = x.{column} JOIN reports r ON r.report_id = x.report_id "
             f"WHERE r.date_initial_received IS NOT NULL GROUP BY x.{column}",
             (level,),
         )

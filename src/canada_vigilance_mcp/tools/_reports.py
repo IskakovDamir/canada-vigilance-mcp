@@ -28,6 +28,7 @@ from canada_vigilance_mcp.tools._common import (
     selected_reports_sql,
     source,
 )
+from canada_vigilance_mcp.tools._reactions import resolve_reaction_terms
 
 COUNT_NOTE = (
     "These are numbers of reports of suspected reactions sent to Health Canada. They are not numbers of patients "
@@ -73,7 +74,8 @@ def summarize_reports(
     Give exact brand names or active ingredient names as `search_products` returns them; products matching any of
     them are counted together. By default a report counts when it names the product as suspect, the same rule as
     Health Canada's online search. Years and date filters use the initial received date unless `date_basis` is
-    'latest'. `reaction_terms` (MedDRA preferred terms, exact) keeps only reports that list one of them.
+    'latest'. `reaction_terms` keeps only reports that list one of them; give exact MedDRA preferred terms or
+    system organ classes as `search_reaction_terms` returns them.
 
     Counts are numbers of reports, not patients, incidence or risk, and must not be used to compare products.
 
@@ -99,7 +101,9 @@ def summarize_reports(
     age_from, age_to : float | None
         Age in years, inclusive.
     reaction_terms : list[str] | None
-        Keep reports that list at least one of these MedDRA preferred terms.
+        Keep reports that list at least one of these reaction terms: MedDRA preferred terms such as "Nausea", or
+        system organ classes such as "Gastrointestinal disorders", which stand for all their preferred terms. The
+        terms use British spelling ("Diarrhoea"); `search_reaction_terms` finds them.
 
     Returns
     -------
@@ -111,16 +115,14 @@ def summarize_reports(
     connection = db.connection()
     selection = select_products(connection, brand_names, ingredients, role)
     filters = Filters.build(date_from, date_to, date_basis, seriousness, sex, age_from, age_to)
-    terms = [t.strip() for t in reaction_terms or [] if t.strip()]
-    pt_ids = _pt_ids(connection, terms) if terms else []
+    terms = resolve_reaction_terms(connection, reaction_terms) if reaction_terms is not None else None
 
     def reports_sql(missing: Missing | None = None) -> tuple[str, list[Any]]:
         sql, params = selected_reports_sql(connection, selection, filters, missing=missing)
-        if reaction_terms:
-            sql += (
-                " AND r.report_id IN (SELECT report_id FROM reactions WHERE pt_id IN (SELECT value FROM json_each(?)))"
-            )
-            params.append(json.dumps(pt_ids))
+        if terms is not None:
+            listing_sql, listing_params = terms.reports_sql()
+            sql += f" AND r.report_id IN ({listing_sql})"
+            params += listing_params
         return sql, params
 
     sql, params = reports_sql()
@@ -158,8 +160,8 @@ def summarize_reports(
                 criteria[name] += 1
     ids = [row[0] for row in rows]
     notes = [COUNT_NOTE]
-    if reaction_terms:
-        notes.append(f"Only reports that list at least one of: {terms}.")
+    if terms is not None:
+        notes.append(f"Only reports that list at least one of the reaction terms {terms.names}.")
     notes += left_out_notes(filters, lambda missing: _count(connection, *reports_sql(missing)))
     if selection.multi_ingredient_products:
         notes.append(
@@ -193,31 +195,6 @@ def summarize_reports(
 
 def _count(connection: Any, sql: str, params: list[Any]) -> int:
     return connection.execute(f"SELECT COUNT(*) FROM ({sql})", params).fetchone()[0]
-
-
-def _pt_ids(connection: Any, terms: list[str]) -> list[int]:
-    ids: list[int] = []
-    for term in terms:
-        found = connection.execute(
-            "SELECT label_id FROM labels WHERE value = ? COLLATE NOCASE AND label_id IN "
-            "(SELECT pt_id FROM reactions WHERE pt_id = labels.label_id LIMIT 1)",
-            (term,),
-        ).fetchall()
-        if not found:
-            close = [
-                r[0]
-                for r in connection.execute(
-                    "SELECT value FROM labels WHERE value LIKE ? AND label_id IN (SELECT pt_id FROM reactions "
-                    "WHERE pt_id = labels.label_id LIMIT 1) LIMIT 8",
-                    (f"%{term[:12]}%",),
-                )
-            ]
-            raise ToolError(
-                f"{term!r} is not a reaction term in the Canada Vigilance data (terms are MedDRA preferred terms)."
-                + (f" Similar terms: {close}." if close else "")
-            )
-        ids.extend(r[0] for r in found)
-    return ids
 
 
 @mcp.tool()
@@ -280,8 +257,8 @@ def top_reactions(
     if level == "preferred_term":
         socs = dict(
             connection.execute(
-                "SELECT x.pt_id, l.value FROM reactions x JOIN labels l ON l.label_id = x.soc_id "
-                "WHERE x.pt_id IN (SELECT value FROM json_each(?)) GROUP BY x.pt_id",
+                "SELECT t.label_id, s.value FROM reaction_terms t JOIN labels s ON s.label_id = t.soc_id "
+                "WHERE t.level = 'preferred_term' AND t.label_id IN (SELECT value FROM json_each(?))",
                 (json.dumps([r[0] for r in rows]),),
             )
         )
@@ -331,7 +308,9 @@ def products_for_reaction(
     Parameters
     ----------
     reaction_terms : list[str]
-        Exact MedDRA preferred terms, for example ["Serotonin syndrome"]. Reports listing any of them count.
+        Exact MedDRA preferred terms, for example ["Serotonin syndrome"], or system organ classes, for example
+        ["Cardiac disorders"]. Reports listing any of them count. The terms use British spelling ("Diarrhoea");
+        `search_reaction_terms` finds them.
     group_by : str
         'brand_name' (default) or 'ingredient'. With 'ingredient' each count equals what `summarize_reports` gives
         for that ingredient and the reaction terms, and ingredient names that select the same product names share
@@ -352,21 +331,18 @@ def products_for_reaction(
         raise ToolError("group_by must be 'brand_name' or 'ingredient'.")
     if not 1 <= limit <= 200:
         raise ToolError("limit must be between 1 and 200.")
-    terms = [t.strip() for t in reaction_terms if t.strip()]
-    if not terms:
-        raise ToolError("Give at least one reaction term.")
     db = database()
     connection = db.connection()
     filters = Filters.build(date_from, date_to, date_basis, seriousness, sex, age_from, age_to)
-    pt_ids = _pt_ids(connection, terms)
+    terms = resolve_reaction_terms(connection, reaction_terms)
 
     def listing_sql(missing: Missing | None = None) -> tuple[str, list[Any]]:
         where, filter_params = filters.sql(connection, missing=missing)
-        sql = (
-            "SELECT r.report_id FROM reports r WHERE r.report_id IN (SELECT report_id FROM reactions "
-            f"WHERE pt_id IN (SELECT value FROM json_each(?))){where}"
+        term_sql, term_params = terms.reports_sql()
+        return (
+            f"SELECT r.report_id FROM reports r WHERE r.report_id IN ({term_sql}){where}",
+            term_params + filter_params,
         )
-        return sql, [json.dumps(pt_ids), *filter_params]
 
     reports_sql, params = listing_sql()
     total = _count(connection, reports_sql, params)
@@ -404,7 +380,7 @@ def products_for_reaction(
                 entry["names_with_same_products"] = others
             products.append(entry)
     return {
-        "reaction_terms": terms,
+        "reaction_terms": terms.names,
         "filters": filters.describe(),
         "role": role,
         "group_by": group_by,

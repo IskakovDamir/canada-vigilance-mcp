@@ -15,6 +15,7 @@ async def test_server_lists_the_tools():
         "get_report",
         "products_for_reaction",
         "search_products",
+        "search_reaction_terms",
         "summarize_reports",
         "top_reactions",
     }

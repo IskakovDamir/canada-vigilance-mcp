@@ -11,6 +11,7 @@ from canada_vigilance_mcp.tools import (
     get_report,
     products_for_reaction,
     search_products,
+    search_reaction_terms,
     summarize_reports,
     top_reactions,
 )
@@ -215,10 +216,118 @@ def test_top_reactions_counts_reports_and_gives_no_percentages(db_manager):
 def test_products_for_reaction(db_manager):
     result = products_for_reaction(["Vomiting"], limit=10)
     assert result["reports_listing_reaction"] >= 1
+    assert result["reaction_terms"] == ["Vomiting"]
     assert any(p["brand_name"] == "GRAVOL" for p in result["products"])
     assert any("numerical comparisons" in n for n in result["notes"])
     with pytest.raises(ToolError, match="not a reaction term"):
         products_for_reaction(["Vomitting"])
+
+
+def _fixture_reports_listing(terms: set[str]) -> set[str]:
+    """Independently find, in the fixture files, the dated reports that list a preferred term or organ class."""
+    c = COLUMNS["reactions"]
+    with Extract(FIXTURES) as extract:
+        listing = {
+            r[1]
+            for r in extract.rows("reactions")
+            if r[c.index("PT_NAME_ENG")] in terms or r[c.index("SOC_NAME_ENG")] in terms
+        }
+        dated = {r[0] for r in extract.rows("reports") if r[COLUMNS["reports"].index("DATINTRECEIVED")]}
+    return listing & dated
+
+
+@pytest.mark.parametrize(
+    ("term", "suggestion"),
+    [
+        ("Diarrhea", "Diarrhoea"),
+        ("Hematoma", "Haematoma"),
+        ("Dyspnea", "Dyspnoea"),
+        ("eyelid edema", "Eyelid oedema"),
+        ("Vomitting", "Vomiting"),
+        ("Chest", "Chest pain"),
+    ],
+)
+def test_an_unknown_reaction_term_gets_close_matches_and_the_search_tool(db_manager, term, suggestion):
+    # Before 0.1.4 "Diarrhea", "Anemia" and "Hemorrhage" failed with no suggestion at all.
+    with pytest.raises(ToolError) as error:
+        products_for_reaction([term])
+    message = str(error.value)
+    assert f"{term!r} is not a reaction term" in message
+    assert f"'{suggestion}'" in message.split("Close matches:")[1]
+    assert "British spelling" in message
+    assert "Use search_reaction_terms" in message
+    with pytest.raises(ToolError, match="Use search_reaction_terms"):
+        summarize_reports(brand_names=["GRAVOL"], reaction_terms=[term])
+
+
+def test_an_everyday_word_for_a_reaction_points_to_the_search_tool(db_manager):
+    with pytest.raises(ToolError, match="'Heart attack' is not a reaction term.*Use search_reaction_terms"):
+        products_for_reaction(["Heart attack"])
+
+
+def test_search_reaction_terms_finds_terms_with_report_counts(db_manager):
+    result = search_reaction_terms("diarrh")
+    assert result["results"] == [
+        {
+            "term": "Diarrhoea",
+            "level": "preferred_term",
+            "reports": len(_fixture_reports_listing({"Diarrhoea"})),
+            "system_organ_class": "Gastrointestinal disorders",
+        }
+    ]
+    assert products_for_reaction(["Diarrhoea"])["reports_listing_reaction"] == result["results"][0]["reports"]
+    american = search_reaction_terms("Diarrhea")
+    assert american["results"] == result["results"]
+    assert any("British spelling" in n and "diarrhoea" in n for n in american["notes"])
+    begins = search_reaction_terms("card", match="begins_with")["results"]
+    assert {r["term"] for r in begins} >= {"Cardiac disorders", "Cardiac arrest"}
+    assert all(r["term"].lower().startswith("card") for r in begins)
+    assert all(
+        r["level"] == "preferred_term" for r in search_reaction_terms("disorder", level="preferred_term")["results"]
+    )
+    counts = [r["reports"] for r in search_reaction_terms("pain", limit=200)["results"]]
+    assert counts and counts == sorted(counts, reverse=True)
+    _assert_source(result)
+
+
+def test_search_reaction_terms_lists_the_system_organ_classes(db_manager):
+    result = search_reaction_terms(level="system_organ_class", limit=200)
+    classes = {r["term"]: r["reports"] for r in result["results"]}
+    assert result["matches"] == len(classes) > 20
+    assert classes["Gastrointestinal disorders"] == len(_fixture_reports_listing({"Gastrointestinal disorders"}))
+    assert all(r["level"] == "system_organ_class" and "system_organ_class" not in r for r in result["results"])
+    with pytest.raises(ToolError, match="at least three letters"):
+        search_reaction_terms("")
+    with pytest.raises(ToolError, match="at least three letters"):
+        search_reaction_terms("di", level="system_organ_class")
+    with pytest.raises(ToolError, match="level must be"):
+        search_reaction_terms("nausea", level="llt")
+
+
+def test_a_system_organ_class_is_accepted_as_a_reaction_term(db_manager):
+    # Health Canada's search lets a user pick a system organ class; before 0.1.4 the server refused these names.
+    gravol = set(_fixture_reports("GRAVOL"))
+    expected = gravol & _fixture_reports_listing({"Gastrointestinal disorders"})
+    result = summarize_reports(brand_names=["GRAVOL"], reaction_terms=["gastrointestinal disorders"])
+    assert result["reports"] == len(expected) > 0
+    assert any("['Gastrointestinal disorders']" in n for n in result["notes"])
+    both = gravol & _fixture_reports_listing({"Gastrointestinal disorders", "Somnolence"})
+    assert summarize_reports(brand_names=["GRAVOL"], reaction_terms=["Gastrointestinal disorders", "Somnolence"])[
+        "reports"
+    ] == len(both)
+    listing = products_for_reaction(["Gastrointestinal disorders"])
+    assert listing["reports_listing_reaction"] == len(_fixture_reports_listing({"Gastrointestinal disorders"}))
+    assert listing["reaction_terms"] == ["Gastrointestinal disorders"]
+
+
+def test_blank_reaction_terms_are_refused(db_manager):
+    # Before 0.1.4 reaction_terms=[" "] gave 0 reports and no error.
+    for blank in ([" "], [], [""]):
+        with pytest.raises(ToolError, match="Give at least one reaction term"):
+            summarize_reports(brand_names=["GRAVOL"], reaction_terms=blank)
+        with pytest.raises(ToolError, match="Give at least one reaction term"):
+            products_for_reaction(blank)
+    assert summarize_reports(brand_names=["GRAVOL"], reaction_terms=None)["reports"] == len(_fixture_reports("GRAVOL"))
 
 
 def test_products_for_reaction_by_ingredient_uses_the_ingredient_rule_and_joins_synonyms(db_manager):
