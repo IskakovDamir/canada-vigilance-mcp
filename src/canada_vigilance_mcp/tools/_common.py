@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -18,6 +18,7 @@ Role = Literal["suspect", "suspect_or_interacting", "concomitant", "any"]
 DateBasis = Literal["initial", "latest"]
 Seriousness = Literal["serious", "not_serious"]
 Sex = Literal["female", "male"]
+Missing = Literal["initial_date"]
 
 ROLE_LABELS: dict[str, tuple[str, ...]] = {
     "suspect": ("Suspect",),
@@ -326,16 +327,31 @@ class Filters:
         """The report column used for dates and years."""
         return "date_initial_received" if self.date_basis == "initial" else "date_received"
 
-    def sql(self, connection: sqlite3.Connection, alias: str = "r") -> tuple[str, list[Any]]:
-        """Return a WHERE fragment (starting with AND, or empty) and its parameters."""
+    def sql(
+        self, connection: sqlite3.Connection, alias: str = "r", *, missing: Missing | None = None
+    ) -> tuple[str, list[Any]]:
+        """Return a WHERE fragment (starting with AND, or empty) and its parameters.
+
+        On the initial-date basis a report needs an initial received date, with or without a date range: Health
+        Canada's search by initial received date shows 180 reports for ZYLOPRIM and 181 by latest received date,
+        and the one report between them has no initial received date (docs/validation.md).
+
+        ``missing`` gives the complement used for the notes: 'initial_date' selects the reports that pass every
+        other filter and have no initial received date.
+        """
         parts: list[str] = []
         params: list[Any] = []
-        if self.date_from:
-            parts.append(f"{alias}.{self.date_column} >= ?")
-            params.append(self.date_from)
-        if self.date_to:
-            parts.append(f"{alias}.{self.date_column} <= ?")
-            params.append(self.date_to)
+        if missing == "initial_date":
+            parts.append(f"{alias}.date_initial_received IS NULL")
+        else:
+            if self.date_basis == "initial":
+                parts.append(f"{alias}.date_initial_received IS NOT NULL")
+            if self.date_from:
+                parts.append(f"{alias}.{self.date_column} >= ?")
+                params.append(self.date_from)
+            if self.date_to:
+                parts.append(f"{alias}.{self.date_column} <= ?")
+                params.append(self.date_to)
         if self.seriousness:
             parts.append(f"{alias}.seriousness_id IN (SELECT value FROM json_each(?))")
             params.append(json.dumps(label_ids(connection, [SERIOUSNESS_LABELS[self.seriousness]])))
@@ -364,15 +380,33 @@ class Filters:
         return {k: v for k, v in data.items() if v is not None}
 
 
+def left_out_notes(filters: Filters, count: Callable[[Missing], int]) -> list[str]:
+    """Say how many reports the filters leave out because a value is missing.
+
+    ``count`` returns the number of reports that pass every other filter and lack the named value.
+    """
+    notes: list[str] = []
+    if filters.date_basis == "initial":
+        undated = count("initial_date")
+        if undated:
+            notes.append(
+                f"{undated} {'report matches' if undated == 1 else 'reports match'} and "
+                f"{'has' if undated == 1 else 'have'} no initial received date. Health Canada's search by initial "
+                "received date leaves such reports out, and so does this count. date_basis='latest' counts them."
+            )
+    return notes
+
+
 def selected_reports_sql(
-    connection: sqlite3.Connection, selection: Selection, filters: Filters
+    connection: sqlite3.Connection, selection: Selection, filters: Filters, *, missing: Missing | None = None
 ) -> tuple[str, list[Any]]:
     """Return SQL for the ids of reports that name the selected products in the chosen role and pass the filters.
 
     Product records chosen by brand name are matched on the product id of the report row, and product names chosen
     by active ingredient on the product name of the report row in capitals. Only reports with at least one reaction term count, as in Health Canada's online search: report 000099507 names
     PARNATE (tranylcypromine) as suspect but has no reaction term in the 2026-08-31 extract, and the search leaves it
-    out of the 197 tranylcypromine reports it shows (docs/validation.md).
+    out of the 197 tranylcypromine reports it shows (docs/validation.md). With ``missing`` the SQL selects the
+    reports that pass every other filter and lack that value (see :meth:`Filters.sql`).
     """
     role_sql, role_params = role_filter(connection, selection.role)
     parts: list[str] = []
@@ -389,7 +423,7 @@ def selected_reports_sql(
             + role_sql
         )
         params += [json.dumps(selection.product_names), *role_params]
-    where, filter_params = filters.sql(connection)
+    where, filter_params = filters.sql(connection, missing=missing)
     sql = (
         f"SELECT r.report_id FROM reports r WHERE r.report_id IN ({' UNION '.join(parts)}) "
         f"AND EXISTS (SELECT 1 FROM reactions x WHERE x.report_id = r.report_id){where}"

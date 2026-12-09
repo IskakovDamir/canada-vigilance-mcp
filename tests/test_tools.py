@@ -97,6 +97,36 @@ def test_summarize_reports_roles_and_filters(db_manager):
         summarize_reports(brand_names=["GRAVOL"], date_from="2010", date_to="2000")
 
 
+def test_reports_without_an_initial_received_date_are_left_out_on_the_initial_basis(db_manager):
+    # Health Canada's search shows 1,831 reports for METOPROLOL by initial received date; versions up to 0.1.3 gave
+    # 1,833 because they counted reports 000212184 and 000212185, which have no initial received date.
+    reports = _fixture_reports("METOPROLOL")
+    undated = sorted(k for k, day in reports.items() if not day)
+    assert undated == ["212184", "212185"]
+    result = summarize_reports(brand_names=["METOPROLOL"])
+    assert result["reports"] == len(reports) - 2
+    assert all(row["year"] != "unknown" for row in result["by_year"])
+    assert any(n.startswith("2 reports match and have no initial received date") for n in result["notes"])
+    assert search_products("metoprolol")["results"][0]["reports_as_suspect"] == len(reports) - 2
+    top = top_reactions(brand_names=["METOPROLOL"])
+    assert top["reports_for_selection"] == len(reports) - 2
+    assert any("no initial received date" in n for n in top["notes"])
+    latest = summarize_reports(brand_names=["METOPROLOL"], date_basis="latest")
+    assert latest["reports"] == len(reports)
+    assert not any("no initial received date" in n for n in latest["notes"])
+    assert not any("no initial received date" in n for n in summarize_reports(brand_names=["GRAVOL"])["notes"])
+
+
+def test_products_for_reaction_leaves_out_reports_without_an_initial_received_date(db_manager):
+    # Report 000212185 lists Anxiety and has no initial received date.
+    initial = products_for_reaction(["Anxiety"])
+    latest = products_for_reaction(["Anxiety"], date_basis="latest")
+    assert latest["reports_listing_reaction"] == initial["reports_listing_reaction"] + 1
+    assert any(n.startswith("1 report matches and has no initial received date") for n in initial["notes"])
+    assert not any(p["brand_name"] == "METOPROLOL" for p in initial["products"])
+    assert any(p["brand_name"] == "METOPROLOL" for p in latest["products"])
+
+
 def test_summarize_reports_unknown_name_suggests_alternatives(db_manager):
     with pytest.raises(ToolError, match="No product is named 'GRAVOLL'.*GRAVOL"):
         summarize_reports(brand_names=["GRAVOLL"])

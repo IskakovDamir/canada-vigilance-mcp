@@ -13,6 +13,7 @@ from canada_vigilance_mcp.tools._common import (
     AGE_GROUP_DEFINITIONS,
     DateBasis,
     Filters,
+    Missing,
     Role,
     Seriousness,
     Sex,
@@ -21,6 +22,7 @@ from canada_vigilance_mcp.tools._common import (
     duplicate_summary,
     flag,
     label_map,
+    left_out_notes,
     role_filter,
     select_products,
     selected_reports_sql,
@@ -106,14 +108,19 @@ def summarize_reports(
     connection = db.connection()
     selection = select_products(connection, brand_names, ingredients, role)
     filters = Filters.build(date_from, date_to, date_basis, seriousness, sex, age_from, age_to)
-    sql, params = selected_reports_sql(connection, selection, filters)
-    reaction_note = None
-    if reaction_terms:
-        terms = [t.strip() for t in reaction_terms if t.strip()]
-        pt_ids = _pt_ids(connection, terms)
-        sql += " AND r.report_id IN (SELECT report_id FROM reactions WHERE pt_id IN (SELECT value FROM json_each(?)))"
-        params.append(json.dumps(pt_ids))
-        reaction_note = f"Only reports that list at least one of: {terms}."
+    terms = [t.strip() for t in reaction_terms or [] if t.strip()]
+    pt_ids = _pt_ids(connection, terms) if terms else []
+
+    def reports_sql(missing: Missing | None = None) -> tuple[str, list[Any]]:
+        sql, params = selected_reports_sql(connection, selection, filters, missing=missing)
+        if reaction_terms:
+            sql += (
+                " AND r.report_id IN (SELECT report_id FROM reactions WHERE pt_id IN (SELECT value FROM json_each(?)))"
+            )
+            params.append(json.dumps(pt_ids))
+        return sql, params
+
+    sql, params = reports_sql()
     rows = connection.execute(
         "SELECT r.report_id, r.date_initial_received, r.date_received, r.seriousness_id, r.outcome_id, r.gender_id, "
         "r.age_years, r.source_id, r.report_type_id, r.reporter_type_id, r.death, r.life_threatening, "
@@ -148,8 +155,9 @@ def summarize_reports(
                 criteria[name] += 1
     ids = [row[0] for row in rows]
     notes = [COUNT_NOTE]
-    if reaction_note:
-        notes.append(reaction_note)
+    if reaction_terms:
+        notes.append(f"Only reports that list at least one of: {terms}.")
+    notes += left_out_notes(filters, lambda missing: _count(connection, *reports_sql(missing)))
     if selection.multi_ingredient_products:
         notes.append(
             f"{selection.multi_ingredient_products} of the matched products list more than one active ingredient "
@@ -178,6 +186,10 @@ def summarize_reports(
         "notes": notes,
         "source": source(db),
     }
+
+
+def _count(connection: Any, sql: str, params: list[Any]) -> int:
+    return connection.execute(f"SELECT COUNT(*) FROM ({sql})", params).fetchone()[0]
 
 
 def _pt_ids(connection: Any, terms: list[str]) -> list[int]:
@@ -253,7 +265,7 @@ def top_reactions(
     selection = select_products(connection, brand_names, ingredients, role)
     filters = Filters.build(date_from, date_to, date_basis, seriousness, sex, age_from, age_to)
     sql, params = selected_reports_sql(connection, selection, filters)
-    total = connection.execute(f"SELECT COUNT(*) FROM ({sql})", params).fetchone()[0]
+    total = _count(connection, sql, params)
     column = "pt_id" if level == "preferred_term" else "soc_id"
     rows = connection.execute(
         f"SELECT x.{column}, COUNT(DISTINCT x.report_id) AS n FROM reactions x "
@@ -282,6 +294,12 @@ def top_reactions(
             COUNT_NOTE,
             "Each count is a number of reports that list the term; a report can list several terms, so the counts "
             "add up to more than the number of reports.",
+            *left_out_notes(
+                filters,
+                lambda missing: _count(
+                    connection, *selected_reports_sql(connection, selection, filters, missing=missing)
+                ),
+            ),
         ],
         "source": source(db),
     }
@@ -338,13 +356,17 @@ def products_for_reaction(
     connection = db.connection()
     filters = Filters.build(date_from, date_to, date_basis, seriousness, sex, age_from, age_to)
     pt_ids = _pt_ids(connection, terms)
-    where, params = filters.sql(connection)
-    reports_sql = (
-        "SELECT r.report_id FROM reports r WHERE r.report_id IN (SELECT report_id FROM reactions "
-        f"WHERE pt_id IN (SELECT value FROM json_each(?))){where}"
-    )
-    params = [json.dumps(pt_ids), *params]
-    total = connection.execute(f"SELECT COUNT(*) FROM ({reports_sql})", params).fetchone()[0]
+
+    def listing_sql(missing: Missing | None = None) -> tuple[str, list[Any]]:
+        where, filter_params = filters.sql(connection, missing=missing)
+        sql = (
+            "SELECT r.report_id FROM reports r WHERE r.report_id IN (SELECT report_id FROM reactions "
+            f"WHERE pt_id IN (SELECT value FROM json_each(?))){where}"
+        )
+        return sql, [json.dumps(pt_ids), *filter_params]
+
+    reports_sql, params = listing_sql()
+    total = _count(connection, reports_sql, params)
     role_sql, role_params = role_filter(connection, role)
     if group_by == "brand_name":
         rows = connection.execute(
@@ -392,6 +414,7 @@ def products_for_reaction(
             *([INGREDIENT_GROUP_NOTE] if group_by == "ingredient" else []),
             "Do not rank products by risk from these counts: Health Canada's caveat says numerical comparisons "
             "should not be made between reactions associated with different health products.",
+            *left_out_notes(filters, lambda missing: _count(connection, *listing_sql(missing))),
         ],
         "source": source(db),
     }
