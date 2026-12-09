@@ -80,7 +80,10 @@ def summarize_reports(
     Parameters
     ----------
     brand_names : list[str] | None
-        Exact brand names, for example ["GRAVOL"]. Case does not matter.
+        Exact brand names, for example ["GRAVOL"]. Case does not matter. A brand name selects only the products
+        with exactly that name. When other brand names contain it (OZEMPIC is also part of longer names such as
+        "OZEMPIC ONCE A WEEK"), `selection.brand_names_containing` lists them with the number of reports that
+        name each as suspect, so that you can add the ones you want.
     ingredients : list[str] | None
         Exact active ingredient names, for example ["dimenhydrinate"].
     role : str

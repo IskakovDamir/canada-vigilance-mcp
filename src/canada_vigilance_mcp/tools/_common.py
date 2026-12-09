@@ -46,6 +46,12 @@ AGE_GROUP_DEFINITIONS = {
 _DATE = re.compile(r"^(\d{4})(?:-(\d{2}))?(?:-(\d{2}))?$")
 
 
+def like_pattern(text: str, *, begins_with: bool = False) -> str:
+    """Return a LIKE pattern that finds ``text`` literally, anywhere or at the start (the escape sign is a backslash)."""
+    escaped = text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    return f"{escaped}%" if begins_with else f"%{escaped}%"
+
+
 def database() -> Database:
     """Return the database, or raise a ``ToolError`` that explains the build in progress."""
     return get_manager().database()
@@ -130,6 +136,15 @@ INGREDIENT_NOTE = (
 )
 
 
+BRAND_NOTE = (
+    "A brand name selects the products with exactly that name. brand_names_containing lists the other brand names "
+    "that contain a requested name, each with the number of reports that name it as suspect with no filter (the "
+    "number search_products shows), up to 20 names in order of that number. "
+    "reports_as_suspect_all_names_together counts the requested name and all the other names together. To count "
+    "several names together, give them all in brand_names."
+)
+
+
 @dataclass
 class Selection:
     """The products an answer is about.
@@ -160,6 +175,10 @@ class Selection:
             data["products"] = shown
             if len(self.products) > len(shown):
                 data["products_note"] = f"{len(self.products) - len(shown)} more products matched and are counted."
+            containing = [c for c in (self._containing(connection, name) for name in self.brand_names) if c]
+            if containing:
+                data["brand_names_containing"] = containing
+                data["brand_names_note"] = BRAND_NOTE
         if self.ingredients:
             role_sql, role_params = role_filter(connection, self.role)
             rows = connection.execute(
@@ -174,6 +193,52 @@ class Selection:
                 f" {len(rows) - 50} more names with reports are counted and not shown." if len(rows) > 50 else ""
             )
         return data
+
+    def _containing(self, connection: sqlite3.Connection, name: str) -> dict[str, Any] | None:
+        """List the other brand names that contain ``name``, with the reports that name each as suspect."""
+        if len(name) < 3:
+            return None
+        others = connection.execute(
+            "SELECT drug_product_id FROM drug_products WHERE drugname LIKE ? ESCAPE '\\' AND drugname != ? COLLATE NOCASE",
+            (like_pattern(name), name),
+        ).fetchall()
+        if not others:
+            return None
+        other_ids = [r[0] for r in others]
+        same_ids = [
+            r[0]
+            for r in connection.execute(
+                "SELECT drug_product_id FROM drug_products WHERE drugname = ? COLLATE NOCASE", (name,)
+            )
+        ]
+        together = Selection(sorted(same_ids + other_ids), [], [], [], "suspect", [], 0)
+        sql, params = selected_reports_sql(connection, together, Filters())
+        role_sql, role_params = role_filter(connection, "suspect")
+        counts = dict(
+            connection.execute(
+                "SELECT UPPER(p.drugname) AS name, COUNT(DISTINCT d.report_id) FROM report_drug d "
+                "JOIN drug_products p ON p.drug_product_id = d.drug_product_id "
+                f"WHERE d.report_id IN ({sql}) AND d.drug_product_id IN (SELECT value FROM json_each(?)){role_sql} "
+                "GROUP BY name",
+                [*params, json.dumps(other_ids), *role_params],
+            )
+        )
+        names = {
+            r[0]
+            for r in connection.execute(
+                "SELECT UPPER(drugname) FROM drug_products WHERE drug_product_id IN (SELECT value FROM json_each(?))",
+                (json.dumps(other_ids),),
+            )
+        }
+        ranked = sorted(names, key=lambda n: (-counts.get(n, 0), n))
+        return {
+            "requested": name,
+            "other_names": len(ranked),
+            "reports_as_suspect_all_names_together": connection.execute(
+                f"SELECT COUNT(*) FROM ({sql})", params
+            ).fetchone()[0],
+            "names": [{"name": n, "reports_as_suspect": counts.get(n, 0)} for n in ranked[:20]],
+        }
 
 
 def role_filter(connection: sqlite3.Connection, role: str, alias: str = "d") -> tuple[str, list[Any]]:

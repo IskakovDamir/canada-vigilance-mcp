@@ -8,7 +8,13 @@ from typing import Any
 from mcp.server.mcpserver.exceptions import ToolError
 
 from canada_vigilance_mcp.mcp import mcp
-from canada_vigilance_mcp.tools._common import database, product_names_for_ingredient, source, unfiltered_count
+from canada_vigilance_mcp.tools._common import (
+    database,
+    like_pattern,
+    product_names_for_ingredient,
+    source,
+    unfiltered_count,
+)
 
 
 @mcp.tool()
@@ -51,8 +57,7 @@ def search_products(
         raise ToolError("limit must be between 1 and 100.")
     db = database()
     connection = db.connection()
-    escaped = text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-    pattern = f"{escaped}%" if match == "begins_with" else f"%{escaped}%"
+    pattern = like_pattern(text, begins_with=match == "begins_with")
     results: list[dict[str, Any]] = []
     if search_by == "brand_name":
         groups = connection.execute(

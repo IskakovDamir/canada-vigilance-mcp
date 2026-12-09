@@ -127,6 +127,32 @@ def test_products_for_reaction_leaves_out_reports_without_an_initial_received_da
     assert any(p["brand_name"] == "METOPROLOL" for p in latest["products"])
 
 
+def test_an_exact_brand_name_lists_the_other_brand_names_that_contain_it(db_manager):
+    # In the 2026-08-31 extract the name OZEMPIC has 310 reports and nine brand names contain OZEMPIC, with 1,250
+    # reports together; versions up to 0.1.3 returned 310 with no hint. In the fixtures CODEINE is one product
+    # name and three longer names contain it.
+    result = summarize_reports(brand_names=["codeine"])
+    assert result["reports"] == 1
+    assert result["selection"]["brand_names_containing"] == [
+        {
+            "requested": "codeine",
+            "other_names": 3,
+            "reports_as_suspect_all_names_together": 2,
+            "names": [
+                {"name": "CODEINE PHOSPHATE/GUAIFENESIN/PHENIRAMINE MALEATE", "reports_as_suspect": 1},
+                {"name": "TYLENOL WITH CODEINE", "reports_as_suspect": 1},
+                {"name": "TYLENOL #1 (CAFFEINE/CODEINE PHOSPHATE/PARACETAMOL)", "reports_as_suspect": 0},
+            ],
+        }
+    ]
+    assert "exactly that name" in result["selection"]["brand_names_note"]
+    for entry in result["selection"]["brand_names_containing"][0]["names"]:
+        assert summarize_reports(brand_names=[entry["name"]])["reports"] == entry["reports_as_suspect"]
+    alone = summarize_reports(brand_names=["GRAVOL"])["selection"]
+    assert "brand_names_containing" not in alone and "brand_names_note" not in alone
+    assert "brand_names_containing" in top_reactions(brand_names=["CODEINE"])["selection"]
+
+
 def test_summarize_reports_unknown_name_suggests_alternatives(db_manager):
     with pytest.raises(ToolError, match="No product is named 'GRAVOLL'.*GRAVOL"):
         summarize_reports(brand_names=["GRAVOLL"])
