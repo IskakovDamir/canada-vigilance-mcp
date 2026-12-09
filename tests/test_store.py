@@ -15,13 +15,13 @@ def test_fixture_database_holds_every_record_and_clean_checks(fixture_db):
         assert meta["schema_version"] == SCHEMA_VERSION
         assert meta["extract_date"] == "2026-08-31"
         checks = meta["load_checks"]
-        assert checks["rows"]["reports"] == 100
-        assert checks["rows"]["report_drug"] == 468
+        assert checks["rows"]["reports"] == 102
+        assert checks["rows"]["report_drug"] == 470
         assert checks["dates_out_of_range"] == {}
         assert checks["unparsed_numbers"] == {}
         assert checks["records_with_line_breaks"] == {"report_drug": 1, "report_drug_indication": 1, "drug_products": 1}
         assert checks["integrity"]["report_drug_without_report"] == 0
-        assert connection.execute("SELECT COUNT(*) FROM reports").fetchone()[0] == 100
+        assert connection.execute("SELECT COUNT(*) FROM reports").fetchone()[0] == 102
 
 
 def test_dates_are_iso_and_1965_to_1968_stay_in_the_1900s(fixture_db):

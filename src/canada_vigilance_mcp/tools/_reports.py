@@ -365,7 +365,7 @@ def products_for_reaction(
         # names always get the same count, so each such group is one row.
         rows = connection.execute(
             "SELECT i.ingredient, g.group_id, COUNT(DISTINCT d.report_id) AS n FROM report_drug d "
-            "JOIN ingredient_group_products g ON g.drugname = UPPER(d.drugname) "
+            "JOIN ingredient_group_products g ON g.drugname = d.drugname_upper "
             "JOIN ingredient_groups i ON i.group_id = g.group_id AND i.position = 0 "
             f"WHERE d.report_id IN ({reports_sql}){role_sql} GROUP BY g.group_id ORDER BY n DESC, i.ingredient LIMIT ?",
             [*params, *role_params, limit],

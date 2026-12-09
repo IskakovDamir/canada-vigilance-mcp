@@ -249,3 +249,5 @@ HYDROCHLORIDE"$"Product used for unknown indication"$"Produit utilisé pour une 
 "2820102"$"701188"$"28244"$"CEFOTAXIME"$"Infection"$"Infection"
 "497380"$"1049760"$"28244"$"CEFOTAXIME"$"Gastroenteritis"$"Gastroentérite"
 "3116944"$"900701188"$"14597"$"MOVANTIK"$"Product used for unknown indication"$"Produit utilisé pour une indication inconnue"
+"1902432"$"914232"$"59974"$"Stérilet Mirena"$"Contraception"$"Contraception"
+"2703173"$"712323"$"14009"$"ARANESP        -(HSA-FREE) 50µG/0.5ML SINGLE-USE PREFILLED SYRINGES (SINGLEJECT)"$"Hormone replacement therapy"$"Traitement hormonal substitutif"

@@ -572,6 +572,26 @@ def test_ingredient_counts_match_an_independent_count(db_manager, ingredient):
     assert next(r for r in found if r["name"] == ingredient)["reports_as_suspect"] == len(expected)
 
 
+def test_the_ingredient_rule_capitalises_letters_outside_a_to_z(db_manager):
+    # Health Canada's search shows 10,170 reports for levonorgestrel and 815 for darbepoetin alfa. Capitals of the
+    # letters a to z alone give 10,169 and 817: report 000914232 names "Stérilet Mirena" and the ingredient list
+    # holds STÉRILET MIRENA, so é has to become É, and report 000712323 names an ARANESP product with the micro
+    # sign, whose capital is the Greek letter Μ, so that name is no longer the name in the ingredient list.
+    assert _fixture_ingredient_reports("levonorgestrel") == {"914232"}
+    result = summarize_reports(ingredients=["levonorgestrel"])
+    assert result["reports"] == 1
+    assert result["selection"]["product_names"] == [{"name": "STÉRILET MIRENA", "reports": 1}]
+    assert _fixture_ingredient_reports("darbepoetin alfa") == set()
+    darbepoetin = summarize_reports(ingredients=["darbepoetin alfa"])
+    assert darbepoetin["reports"] == 0
+    assert darbepoetin["selection"]["product_names_matched"] == 0
+    assert summarize_reports(brand_names=["stérilet mirena"])["reports"] == 1
+    assert "drugname_upper" not in get_report("000914232")["products"][0]
+    rows = products_for_reaction(["Dysmenorrhoea"], group_by="ingredient", limit=200)["products"]
+    assert [r["ingredient"] for r in rows] == ["levonorgestrel"]
+    assert rows[0]["names_with_same_products"] == ["levonorgestrel acetate"]
+
+
 def test_brand_names_and_ingredients_are_counted_together(db_manager):
     both = summarize_reports(brand_names=["GRAVOL"], ingredients=["cefodizime"])
     assert both["reports"] == len(_fixture_reports("GRAVOL")) + 2

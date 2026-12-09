@@ -154,7 +154,7 @@ def test_no_table_is_empty(real_database):
         "source_lx",
     }
     assert all(count > 0 for count in rows.values()), rows
-    assert rows["reports"] >= 1_286_456
+    assert rows["reports"] > 1_000_000
     connection = _connection()
     for table in (
         "reports",

@@ -19,8 +19,8 @@ from typing import Any
 
 from canada_vigilance_mcp._extract import COLUMNS, Extract, parse_date, to_int
 
-# Version 2 (package 0.1.4) adds the indexes on the product name in capitals and on the system organ class, the
-# reaction term table and the ingredient group tables. A database with another version is rebuilt.
+# Version 2 (package 0.1.4) adds the product name in capitals with its index, the index on the system organ class,
+# the reaction term table and the ingredient group tables. A database with another version is rebuilt.
 SCHEMA_VERSION = 2
 FIRST_DATE = "1965-01-01"
 
@@ -74,7 +74,8 @@ CREATE TABLE report_drug (
     frequency_unit_id INTEGER,
     therapy_duration REAL,
     therapy_duration_unit_id INTEGER,
-    dosage_form_id INTEGER
+    dosage_form_id INTEGER,
+    drugname_upper TEXT
 );
 CREATE TABLE reactions (
     reaction_id INTEGER,
@@ -126,7 +127,7 @@ INDEXES = (
     "CREATE INDEX idx_report_drug_product ON report_drug (drug_product_id, role_id, report_id)",
     # Health Canada's ingredient search matches the product name of a report row, in capitals, against the product
     # names of the ingredient list (docs/validation.md), so the name in capitals needs its own index.
-    "CREATE INDEX idx_report_drug_name ON report_drug (UPPER(drugname), role_id, report_id)",
+    "CREATE INDEX idx_report_drug_name ON report_drug (drugname_upper, role_id, report_id)",
     "CREATE INDEX idx_report_drug_report ON report_drug (report_id)",
     "CREATE INDEX idx_reactions_report ON reactions (report_id)",
     "CREATE INDEX idx_reactions_pt ON reactions (pt_id, report_id)",
@@ -200,6 +201,7 @@ LOAD_PLAN: tuple[tuple[str, str, tuple[str, ...]], ...] = (
             "THERAPY_DURATION",
             "THERAPY_DURATION_UNIT_ENG",
             "DOSAGEFORM_ENG",
+            "DRUGNAME_UPPER",
         ),
     ),
     (
@@ -258,6 +260,11 @@ DECIMAL_COLUMNS = {
     "DURATION",
 }
 DATE_COLUMNS = {"DATRECEIVED", "DATINTRECEIVED"}
+# Columns that the extract does not hold and the loader derives from another column. The product name in capitals
+# is made with Python's ``str.upper``, which also capitalises letters outside A to Z (µ becomes Μ, é becomes É), as
+# Health Canada's search does: it shows 815 reports for darbepoetin alfa and 10,170 for levonorgestrel, and SQLite's
+# UPPER, which changes only a to z, gives 817 and 10,169 (docs/validation.md).
+DERIVED_COLUMNS = {"DRUGNAME_UPPER": ("DRUGNAME", str.upper)}
 # Repeated text columns stored as ids into the shared ``labels`` table; the value is the readable column name.
 LABEL_COLUMNS = {
     "REPORT_TYPE_ENG": "report_type",
@@ -319,7 +326,7 @@ def _converter(
     table: str, columns: tuple[str, ...], year: int, checks: LoadChecks, labels: dict[str, int]
 ) -> Callable[[list[str]], tuple]:
     source = COLUMNS[table]
-    plan: list[tuple[int, str]] = [(source.index(c), c) for c in columns]
+    plan: list[tuple[int, str]] = [(source.index(DERIVED_COLUMNS.get(c, (c,))[0]), c) for c in columns]
 
     def number(text: str, column: str) -> float | None:
         if not text:
@@ -334,7 +341,9 @@ def _converter(
         values: list[Any] = []
         for index, column in plan:
             text = fields[index]
-            if column in LABEL_COLUMNS:
+            if column in DERIVED_COLUMNS:
+                values.append(DERIVED_COLUMNS[column][1](text) or None)
+            elif column in LABEL_COLUMNS:
                 values.append((labels.get(text) or labels.setdefault(text, len(labels) + 1)) if text else None)
             elif column in INTEGER_COLUMNS:
                 values.append(to_int(text))
@@ -390,8 +399,10 @@ def _derive_ingredient_groups(connection: sqlite3.Connection) -> None:
     first_id: dict[str, int] = {}
     for ingredient, ingredient_id, drugname in connection.execute(
         "SELECT LOWER(active_ingredient_name), active_ingredient_id, drugname FROM drug_product_ingredients "
-        "WHERE active_ingredient_name IS NOT NULL AND drugname = UPPER(drugname)"
+        "WHERE active_ingredient_name IS NOT NULL AND drugname IS NOT NULL"
     ):
+        if drugname != drugname.upper():
+            continue
         names.setdefault(ingredient, set()).add(drugname)
         first_id[ingredient] = min(first_id.get(ingredient, ingredient_id), ingredient_id)
     groups: dict[frozenset[str], list[str]] = {}

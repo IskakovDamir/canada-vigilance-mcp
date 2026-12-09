@@ -187,8 +187,8 @@ class Selection:
         if self.ingredients:
             role_sql, role_params = role_filter(connection, self.role)
             rows = connection.execute(
-                "SELECT UPPER(d.drugname) AS name, COUNT(DISTINCT d.report_id) AS n FROM report_drug d "
-                f"WHERE d.report_id IN ({reports_sql}) AND UPPER(d.drugname) IN (SELECT value FROM json_each(?))"
+                "SELECT d.drugname_upper AS name, COUNT(DISTINCT d.report_id) AS n FROM report_drug d "
+                f"WHERE d.report_id IN ({reports_sql}) AND d.drugname_upper IN (SELECT value FROM json_each(?))"
                 f"{role_sql} GROUP BY name ORDER BY n DESC, name",
                 [*params, json.dumps(self.product_names), *role_params],
             ).fetchall()
@@ -282,16 +282,17 @@ def product_names_for_ingredient(connection: sqlite3.Connection, ingredient: str
     name did not (docs/validation.md).
 
     A product name that the ingredient list writes with lower-case letters can never equal a name in capitals, so
-    only names in capitals are returned. ``None`` means that no product lists the ingredient at all.
+    only names in capitals are returned. Capitals are those of Python's ``str.upper``, which the loader also
+    applies to the product names of the reports (``drugname_upper``): it covers letters outside A to Z, as Health
+    Canada's search does. ``None`` means that no product lists the ingredient at all.
     """
     rows = connection.execute(
-        "SELECT DISTINCT drugname, drugname = UPPER(drugname) FROM drug_product_ingredients "
-        "WHERE active_ingredient_name = ? COLLATE NOCASE",
+        "SELECT DISTINCT drugname FROM drug_product_ingredients WHERE active_ingredient_name = ? COLLATE NOCASE",
         (ingredient,),
     ).fetchall()
     if not rows:
         return None
-    return [name for name, in_capitals in rows if in_capitals]
+    return [name for (name,) in rows if name and name == name.upper()]
 
 
 def select_products(
@@ -505,7 +506,7 @@ def selected_reports_sql(
         params += [json.dumps(selection.product_ids), *role_params]
     if selection.product_names or not parts:
         parts.append(
-            "SELECT d.report_id FROM report_drug d WHERE UPPER(d.drugname) IN (SELECT value FROM json_each(?))"
+            "SELECT d.report_id FROM report_drug d WHERE d.drugname_upper IN (SELECT value FROM json_each(?))"
             + role_sql
         )
         params += [json.dumps(selection.product_names), *role_params]

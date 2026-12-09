@@ -110,7 +110,7 @@ def get_report(report_number: str) -> dict[str, Any]:
                 (drug["drug_product_id"],),
             )
         ]
-        entry = _clean({k: v for k, v in drug.items() if k not in ("report_id", "drugname")})
+        entry = _clean({k: v for k, v in drug.items() if k not in ("report_id", "drugname", "drugname_upper")})
         entry = {"brand_name": drug["drugname"], **entry, "active_ingredients": ingredients}
         if drug["report_drug_id"] in indications:
             entry["indications"] = indications[drug["report_drug_id"]]
