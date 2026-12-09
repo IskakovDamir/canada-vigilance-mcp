@@ -99,7 +99,9 @@ def summarize_reports(
     sex : str | None
         'female' or 'male'.
     age_from, age_to : float | None
-        Age in years, inclusive.
+        Age in years, inclusive. A report without an age never passes an age filter, and a note says how many
+        such reports were left out. Health Canada's search gives the same counts for a range with both ends; when
+        its upper limit is left at "All" it adds the reports without an age, so give both ends to match it.
     reaction_terms : list[str] | None
         Keep reports that list at least one of these reaction terms: MedDRA preferred terms such as "Nausea", or
         system organ classes such as "Gastrointestinal disorders", which stand for all their preferred terms. The

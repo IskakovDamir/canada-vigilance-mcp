@@ -195,6 +195,43 @@ def test_partial_dates_become_the_first_or_last_day(text, end, expected):
     assert normalise_date(text, end=end) == expected
 
 
+def _fixture_ages(brand: str) -> list[float | None]:
+    """Read the ages in years of the dated fixture reports that name a brand as suspect."""
+    wanted = {k for k, day in _fixture_reports(brand).items() if day}
+    c = COLUMNS["reports"]
+    with Extract(FIXTURES) as extract:
+        return [
+            float(r[c.index("AGE_Y")]) if r[c.index("AGE_Y")] else None
+            for r in extract.rows("reports")
+            if r[0] in wanted
+        ]
+
+
+def test_an_age_filter_says_how_many_reports_without_an_age_it_leaves_out(db_manager):
+    # Health Canada's search shows 149 GRAVOL reports for "From 66, To All": 69 with an age of 66 or more and 80
+    # with no age. age_from=66 gives 69, and before 0.1.4 nothing said that 80 reports had been left out.
+    ages = _fixture_ages("GRAVOL")
+    without_age = sum(1 for a in ages if a is None)
+    assert 0 < without_age < len(ages)
+    older = summarize_reports(brand_names=["GRAVOL"], age_from=40)
+    assert older["reports"] == sum(1 for a in ages if a is not None and a >= 40) > 0
+    note = f"The age filter leaves out {without_age} reports that pass the other filters and have no age."
+    assert any(n.startswith(note) for n in older["notes"])
+    ranged = summarize_reports(brand_names=["GRAVOL"], age_from=18, age_to=65)
+    assert ranged["reports"] == sum(1 for a in ages if a is not None and 18 <= a <= 65)
+    assert any(n.startswith(note) for n in ranged["notes"])
+    assert older["reports"] + summarize_reports(brand_names=["GRAVOL"], age_to=39.999)["reports"] + without_age == len(
+        ages
+    )
+    assert any(
+        n.startswith("The age filter leaves out") for n in top_reactions(brand_names=["GRAVOL"], age_to=17)["notes"]
+    )
+    assert any(
+        n.startswith("The age filter leaves out") for n in products_for_reaction(["Vomiting"], age_to=17)["notes"]
+    )
+    assert not any("age filter" in n for n in summarize_reports(brand_names=["GRAVOL"])["notes"])
+
+
 def test_summarize_reports_unknown_name_suggests_alternatives(db_manager):
     with pytest.raises(ToolError, match="No product is named 'GRAVOLL'.*GRAVOL"):
         summarize_reports(brand_names=["GRAVOLL"])

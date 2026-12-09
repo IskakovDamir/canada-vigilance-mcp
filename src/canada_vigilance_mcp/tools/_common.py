@@ -20,7 +20,7 @@ Role = Literal["suspect", "suspect_or_interacting", "concomitant", "any"]
 DateBasis = Literal["initial", "latest"]
 Seriousness = Literal["serious", "not_serious"]
 Sex = Literal["female", "male"]
-Missing = Literal["initial_date"]
+Missing = Literal["initial_date", "age"]
 
 ROLE_LABELS: dict[str, tuple[str, ...]] = {
     "suspect": ("Suspect",),
@@ -403,8 +403,13 @@ class Filters:
         Canada's search by initial received date shows 180 reports for ZYLOPRIM and 181 by latest received date,
         and the one report between them has no initial received date (docs/validation.md).
 
+        The age filter keeps reports whose age in years lies in the range, so a report without an age never
+        passes it. Health Canada's search does the same for a range with both ends (18 to 65 gives 406 reports
+        for GRAVOL on both sides) and adds the reports without an age when its upper limit is left at "All" (149
+        for GRAVOL from 66, which is 69 with an age of 66 or more plus 80 without an age).
+
         ``missing`` gives the complement used for the notes: 'initial_date' selects the reports that pass every
-        other filter and have no initial received date.
+        other filter and have no initial received date, and 'age' those that have no age.
         """
         parts: list[str] = []
         params: list[Any] = []
@@ -425,12 +430,15 @@ class Filters:
         if self.sex:
             parts.append(f"{alias}.gender_id IN (SELECT value FROM json_each(?))")
             params.append(json.dumps(label_ids(connection, [SEX_LABELS[self.sex]])))
-        if self.age_from is not None:
-            parts.append(f"{alias}.age_years >= ?")
-            params.append(self.age_from)
-        if self.age_to is not None:
-            parts.append(f"{alias}.age_years <= ?")
-            params.append(self.age_to)
+        if missing == "age":
+            parts.append(f"{alias}.age_years IS NULL")
+        else:
+            if self.age_from is not None:
+                parts.append(f"{alias}.age_years >= ?")
+                params.append(self.age_from)
+            if self.age_to is not None:
+                parts.append(f"{alias}.age_years <= ?")
+                params.append(self.age_to)
         return ("".join(f" AND {p}" for p in parts), params)
 
     def describe(self) -> dict[str, Any]:
@@ -461,6 +469,14 @@ def left_out_notes(filters: Filters, count: Callable[[Missing], int]) -> list[st
                 f"{'has' if undated == 1 else 'have'} no initial received date. Health Canada's search by initial "
                 "received date leaves such reports out, and so does this count. date_basis='latest' counts them."
             )
+    if filters.age_from is not None or filters.age_to is not None:
+        no_age = count("age")
+        notes.append(
+            f"The age filter leaves out {no_age} {'report that passes' if no_age == 1 else 'reports that pass'} the "
+            f"other filters and {'has' if no_age == 1 else 'have'} no age. Health Canada's search does the same for "
+            "an age range with both ends, and it adds the reports without an age when the upper limit is left at "
+            "All, so for a range with no upper limit its count is higher by this number."
+        )
     return notes
 
 
