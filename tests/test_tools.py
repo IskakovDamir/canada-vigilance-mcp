@@ -153,6 +153,47 @@ def test_an_exact_brand_name_lists_the_other_brand_names_that_contain_it(db_mana
     assert "brand_names_containing" in top_reactions(brand_names=["CODEINE"])["selection"]
 
 
+@pytest.mark.parametrize(
+    "argument",
+    [
+        {"date_to": "2019-13"},
+        {"date_from": "2019-13"},
+        {"date_from": "2019-00"},
+        {"date_from": "2019-02-31"},
+        {"date_to": "2019-06-31"},
+        {"date_to": "2019-02-29"},
+        {"date_from": "0000"},
+        {"date_from": "June 2019"},
+        {"date_to": "2019-6-1"},
+    ],
+)
+def test_dates_that_are_not_calendar_dates_are_refused(db_manager, argument):
+    # Before 0.1.4 date_to="2019-13" crashed with a bare "Error executing tool", and date_from="2019-13",
+    # 2019-02-31 and 2019-06-31 were accepted and compared as text.
+    with pytest.raises(ToolError, match=r"is not a date this tool can read.*2019-06-30"):
+        summarize_reports(brand_names=["GRAVOL"], **argument)
+
+
+@pytest.mark.parametrize(
+    ("text", "end", "expected"),
+    [
+        ("2019", False, "2019-01-01"),
+        ("2019", True, "2019-12-31"),
+        ("2019-06", False, "2019-06-01"),
+        ("2019-06", True, "2019-06-30"),
+        ("2020-02", True, "2020-02-29"),
+        ("2019-02", True, "2019-02-28"),
+        (" 2019-06-30 ", True, "2019-06-30"),
+        (None, True, None),
+        ("", False, None),
+    ],
+)
+def test_partial_dates_become_the_first_or_last_day(text, end, expected):
+    from canada_vigilance_mcp.tools._common import normalise_date
+
+    assert normalise_date(text, end=end) == expected
+
+
 def test_summarize_reports_unknown_name_suggests_alternatives(db_manager):
     with pytest.raises(ToolError, match="No product is named 'GRAVOLL'.*GRAVOL"):
         summarize_reports(brand_names=["GRAVOLL"])

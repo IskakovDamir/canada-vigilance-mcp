@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import calendar
 import json
 import re
 import sqlite3
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
+from datetime import date
 from typing import Any, Literal
 
 from mcp.server.mcpserver.exceptions import ToolError
@@ -113,18 +115,20 @@ def normalise_date(text: str | None, *, end: bool) -> str | None:
     if text is None or text == "":
         return None
     match = _DATE.match(text.strip())
-    if not match:
-        raise ToolError(f"Dates must look like 2019, 2019-06 or 2019-06-30; got {text!r}.")
-    year, month, day = match.group(1), match.group(2), match.group(3)
-    if day:
-        return f"{year}-{month}-{day}"
-    if month:
-        if not end:
-            return f"{year}-{month}-01"
-        import calendar
-
-        return f"{year}-{month}-{calendar.monthrange(int(year), int(month))[1]:02d}"
-    return f"{year}-12-31" if end else f"{year}-01-01"
+    try:
+        if not match:
+            raise ValueError("unexpected form")
+        year, month, day = (int(part) if part else None for part in match.groups())
+        if month is None:
+            month = 12 if end else 1
+        if day is None:
+            day = calendar.monthrange(year, month)[1] if end else 1
+        return date(year, month, day).isoformat()
+    except ValueError:
+        raise ToolError(
+            f"{text!r} is not a date this tool can read. Give a year (2019), a year and month (2019-06) or a full "
+            "calendar date (2019-06-30)."
+        ) from None
 
 
 INGREDIENT_NOTE = (
@@ -134,8 +138,6 @@ INGREDIENT_NOTE = (
     "combination product lists several, so product_names shows the names that contributed and how many of the "
     "counted reports name each."
 )
-
-
 BRAND_NOTE = (
     "A brand name selects the products with exactly that name. brand_names_containing lists the other brand names "
     "that contain a requested name, each with the number of reports that name it as suspect with no filter (the "
