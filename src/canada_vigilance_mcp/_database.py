@@ -2,8 +2,8 @@
 
 The first tool call on a machine without a database starts a build in a background thread and answers with its
 progress, so the agent is not left waiting on a 365 MB download. ``canada-vigilance-mcp build`` does the same in a
-terminal beforehand. A lock file keeps two processes from building at once, and a lock left by a process that no
-longer exists is taken over.
+terminal beforehand. An operating-system lock on a lock file keeps two processes from building at once, and the
+kernel releases it when its process ends.
 """
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ import time
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import IO, Any
 
 import platformdirs
 from mcp.server.mcpserver.exceptions import ToolError
@@ -36,7 +36,6 @@ ZIP_FILE = "extract_extrait.zip"
 FRESHNESS_FILE = "freshness.json"
 LOCK_FILE = "build.lock"
 FRESHNESS_INTERVAL = 24 * 3600
-LOCK_STALE_AFTER = 15 * 60
 # Measured on the 2026-08-31 extract: a 365 MB ZIP and a database of 1.65 GB (1.3 GB with the schema of 0.1.3), and a
 # rebuild keeps the old database until the new one is complete.
 MIN_FREE_BYTES = 3_000_000_000
@@ -59,81 +58,116 @@ class BuildInProgress(ToolError):
     """Another process or thread is building the database."""
 
 
-def _process_alive(pid: int) -> bool | None:
-    """Say whether a process with this id exists, or ``None`` where that cannot be asked safely."""
-    if os.name != "posix" or pid <= 0:
-        return None
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
+# Windows locks a range of bytes and keeps other processes from reading it, so the lock sits on one byte far behind
+# the few bytes of information at the start of the file.
+_LOCKED_BYTE = 1 << 30
+
+
+def _try_lock(handle: IO[bytes]) -> bool:
+    """Take an exclusive operating-system lock on an open file without waiting; ``False`` if another open file has it."""
+    if os.name == "nt":
+        import msvcrt
+
+        handle.seek(_LOCKED_BYTE)
+        try:
+            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+        except OSError:
+            return False
         return True
-    except OSError:
-        return None
+    import fcntl
+
+    try:
+        fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return False
     return True
 
 
-class BuildLock:
-    """A lock file that marks a running build and holds the id and start time of the building process.
+def _unlock(handle: IO[bytes]) -> None:
+    if os.name == "nt":
+        import msvcrt
 
-    A lock whose process no longer exists is taken over at once, so a build that was killed does not block the next
-    one. Where the process cannot be checked, or its id now belongs to another program, a lock that has not been
-    touched for 15 minutes is treated as abandoned.
+        handle.seek(_LOCKED_BYTE)
+        msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+    else:
+        import fcntl
+
+        fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+
+
+class BuildLock:
+    """The lock of a running build: an operating-system lock held on the open lock file for the whole build.
+
+    The kernel gives the lock to one open file at a time and takes it back when the process ends, however it ends.
+    Two builds can therefore never run at once, and a build that was killed never blocks the next one. The content
+    of the file, the process id and the start time of the build, is only information for the message that another
+    build is running; nothing is decided from it. The file is never removed, because another process may have it
+    open and be about to lock it.
     """
 
     def __init__(self, folder: Path) -> None:
         folder.mkdir(parents=True, exist_ok=True)
         self.path = folder / LOCK_FILE
+        self._handle: IO[bytes] | None = None
 
-    def holder(self) -> dict[str, Any] | None:
-        """Return the process id, start time and idle seconds of a build in progress, or ``None`` if there is none."""
+    def _running_build(self) -> str:
+        """Describe the build that holds the lock, from what its process wrote into the file."""
         try:
-            idle = time.time() - self.path.stat().st_mtime
-            text = self.path.read_text()
-        except OSError:
-            return None
-        try:
-            info = json.loads(text)
-            pid = int(info["pid"])
-        except (ValueError, TypeError, KeyError):
-            info, pid = {}, None
-        if idle > LOCK_STALE_AFTER or (pid is not None and _process_alive(pid) is False):
-            return None
-        return {"pid": pid, "started_at": info.get("started_at"), "idle_seconds": int(idle)}
+            idle = int(time.time() - self.path.stat().st_mtime)
+            info = json.loads(self.path.read_text())
+            return f"process {int(info['pid'])}, started {info['started_at']}, last progress {idle} s ago"
+        except (OSError, ValueError, TypeError, KeyError):
+            return "its process has not written its id yet"
 
-    def describe(self, holder: dict[str, Any]) -> str:
-        """Describe a build in progress in one clause."""
-        return (
-            f"process {holder['pid']}, started {holder['started_at']}, last progress {holder['idle_seconds']} s ago, "
-            f"lock file {self.path}"
-        )
-
-    def __enter__(self) -> BuildLock:
-        for _ in range(2):
-            try:
-                fd = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-            except FileExistsError:
-                holder = self.holder()
-                if holder is None:
-                    self.path.unlink(missing_ok=True)
-                    continue
-                raise BuildInProgress(
-                    f"Another build of the Canada Vigilance database is running ({self.describe(holder)}). "
-                    "Wait for it to finish."
-                ) from None
-            with os.fdopen(fd, "w") as handle:
-                json.dump({"pid": os.getpid(), "started_at": utc_now()}, handle)
+    def acquire(self) -> BuildLock:
+        """Take the lock, or raise :class:`BuildInProgress` if a running build has it. A held lock stays held."""
+        if self._handle is not None:
             return self
-        raise BuildInProgress(f"Could not take the build lock {self.path}.")
+        handle = open(self.path, "a+b")  # creates the file if needed and leaves the holder's information alone
+        try:
+            locked = _try_lock(handle)
+        except OSError as exc:
+            handle.close()
+            raise ToolError(
+                f"The folder {self.path.parent} does not support file locks ({exc}), and the build needs one. Set "
+                "CANADA_VIGILANCE_MCP_CACHE_DIR to a folder on a local disk."
+            ) from exc
+        if not locked:
+            handle.close()
+            raise BuildInProgress(
+                f"Another build of the Canada Vigilance database is running ({self._running_build()}, lock file "
+                f"{self.path}). Wait for it to finish."
+            )
+        handle.seek(0)
+        handle.truncate()
+        handle.write(json.dumps({"pid": os.getpid(), "started_at": utc_now()}).encode())
+        handle.flush()
+        self._handle = handle
+        return self
+
+    def release(self) -> None:
+        """Give the lock back and leave the file in place, empty."""
+        handle, self._handle = self._handle, None
+        if handle is None:
+            return
+        try:
+            handle.seek(0)
+            handle.truncate()
+            handle.flush()
+            _unlock(handle)
+        finally:
+            handle.close()
 
     def heartbeat(self) -> None:
-        """Mark the build as still alive."""
-        if self.path.exists():
+        """Record that the build made progress, for the message another process shows."""
+        if self._handle is not None:
             os.utime(self.path)
 
+    def __enter__(self) -> BuildLock:
+        return self.acquire()
+
     def __exit__(self, *exc: object) -> None:
-        self.path.unlink(missing_ok=True)
+        self.release()
 
 
 @dataclass
@@ -204,17 +238,22 @@ def build(
     from_file: Path | None = None,
     http: HttpClient | None = None,
     status: BuildStatus | None = None,
+    lock: BuildLock | None = None,
 ) -> dict[str, Any]:
     """Download the latest extract (unless ``from_file`` is given) and build the database.
 
     Skips the work when the existing database was built from the extract Health Canada currently serves, unless
     ``force`` is set. Returns the metadata of the database in place afterwards.
+
+    The whole build runs under the build lock, including the removal of the partial files that an earlier build
+    left behind, so one build never touches the files of another. ``lock`` is a lock the caller already holds;
+    it is released when the build ends.
     """
     folder = cache_dir()
     status = status or BuildStatus()
     status.started_at, status.error = utc_now(), None
     http = http or HttpClient(timeout=120.0)
-    with BuildLock(folder) as lock:
+    with lock or BuildLock(folder) as lock:
 
         def progress(stage: str, count: int) -> None:
             detail = f"{stage}: {count:,} rows" if count else stage
@@ -314,15 +353,25 @@ class Manager:
         self._database: Database | None = None
         self._lock = threading.Lock()
 
-    def _run_build(self) -> None:
+    def _run_build(self, lock: BuildLock) -> None:
         try:
-            build(http=self.http, status=self.status)
+            build(http=self.http, status=self.status, lock=lock)
         except Exception as exc:  # noqa: BLE001 - reported to the agent through the status
             self.status.stage, self.status.error, self.status.finished_at = "failed", str(exc), utc_now()
+        finally:
+            lock.release()
 
     def _start_build(self) -> None:
+        """Take the build lock and start the build thread, or raise ``BuildInProgress`` and start nothing.
+
+        The lock is taken here, in the calling thread, so that the answer to this very tool call already knows
+        whether this process builds or another one does.
+        """
+        lock = BuildLock(cache_dir()).acquire()
         self.status = BuildStatus(stage="starting")
-        self._thread = threading.Thread(target=self._run_build, name="canada-vigilance-build", daemon=True)
+        self._thread = threading.Thread(
+            target=self._run_build, args=(lock,), name="canada-vigilance-build", daemon=True
+        )
         self._thread.start()
 
     def _check_freshness(self) -> None:
@@ -362,29 +411,23 @@ class Manager:
                     f"The Canada Vigilance database {state}. Run {BUILD_COMMAND} in a terminal once (it downloads "
                     "about 365 MB from Health Canada and takes a few minutes)."
                 )
-            running = self._thread is not None and self._thread.is_alive()
-            lock = BuildLock(path.parent)
-            holder = None if running else lock.holder()
-            if holder is not None:
+            if self._thread is not None and self._thread.is_alive():
                 raise ToolError(
-                    f"Another process is building the Canada Vigilance database ({lock.describe(holder)}). "
-                    "Call the tool again in a few minutes."
+                    f"The Canada Vigilance database is still being built ({self.status.describe()}, started "
+                    f"{self.status.started_at}). Call the tool again in a minute or two."
                 )
-            if not running and self.status.stage == "failed":
-                message = f"The last attempt to build the database failed: {self.status.error}. Retrying now."
+            failed = self.status.error if self.status.stage == "failed" else None
+            try:
                 self._start_build()
-                raise ToolError(message)
-            if not running:
-                self._start_build()
-                raise ToolError(
-                    f"The Canada Vigilance database {state}, so the server has started building "
-                    "it: it downloads the Health Canada data extract (about 365 MB) and loads it into SQLite, "
-                    "which takes a few minutes. Call the tool again in a few minutes. To build it ahead of time, "
-                    f"run {BUILD_COMMAND} in a terminal."
-                )
+            except BuildInProgress as exc:
+                raise ToolError(f"{exc} Call the tool again in a few minutes.") from None
+            if failed is not None:
+                raise ToolError(f"The last attempt to build the database failed: {failed}. Retrying now.")
             raise ToolError(
-                f"The Canada Vigilance database is still being built ({self.status.describe()}, started "
-                f"{self.status.started_at}). Call the tool again in a minute or two."
+                f"The Canada Vigilance database {state}, so the server has started building "
+                "it: it downloads the Health Canada data extract (about 365 MB) and loads it into SQLite, "
+                "which takes a few minutes. Call the tool again in a few minutes. To build it ahead of time, "
+                f"run {BUILD_COMMAND} in a terminal."
             )
 
     def status_dict(self) -> dict[str, Any]:
@@ -395,14 +438,20 @@ class Manager:
 
 
 _manager: Manager | None = None
+_manager_lock = threading.Lock()
 
 
 def get_manager() -> Manager:
-    """Return the shared manager."""
+    """Return the shared manager.
+
+    Tool calls run in worker threads, and two that arrive together must get the same manager: with two managers
+    the second would find the build lock taken by the first and report a build by another process.
+    """
     global _manager
-    if _manager is None:
-        _manager = Manager()
-    return _manager
+    with _manager_lock:
+        if _manager is None:
+            _manager = Manager()
+        return _manager
 
 
 def use_manager(manager: Manager | None) -> None:
