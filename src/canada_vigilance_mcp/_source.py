@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Any
 
 EXTRACT_PAGE = (
@@ -31,9 +31,9 @@ CAVEAT = (
 )
 
 
-def accessed_date(iso: str | None) -> str:
-    """Format an ISO timestamp as a citation access date, for example "8 December 2026"."""
-    moment = datetime.fromisoformat(iso.replace("Z", "+00:00")) if iso else datetime.now(UTC)
+def citation_date(iso: str) -> str:
+    """Format an ISO timestamp as a date for the citation, for example "8 December 2026"."""
+    moment = datetime.fromisoformat(iso.replace("Z", "+00:00"))
     return f"{moment.day} {moment.strftime('%B %Y')}"
 
 
@@ -43,6 +43,14 @@ def source_block(meta: dict[str, Any], freshness: dict[str, Any] | None = None) 
     if freshness and freshness.get("remote_last_modified") and meta.get("source_last_modified"):
         newer = freshness["remote_last_modified"] != meta["source_last_modified"]
     data_to = meta.get("extract_date")
+    # A database built with `build --from-file` has no download date. Its citation gives the date of the build and
+    # says where the data came from, so that it reads the same on every day.
+    if meta.get("downloaded_at"):
+        accessed = f"Accessed {citation_date(meta['downloaded_at'])}."
+    elif meta.get("built_at"):
+        accessed = f"Database built from a local file on {citation_date(meta['built_at'])}."
+    else:
+        accessed = "Database built from a local file."
     block: dict[str, Any] = {
         "publisher": "Health Canada",
         "dataset": "Canada Vigilance Adverse Reaction Online Database, data extract",
@@ -54,11 +62,16 @@ def source_block(meta: dict[str, Any], freshness: dict[str, Any] | None = None) 
         "page_url": EXTRACT_PAGE,
         "citation": (
             f"Health Canada. Canada Vigilance Adverse Reaction Online Database, data extract with data to {data_to}. "
-            f"Ottawa: Health Canada. Accessed {accessed_date(meta.get('downloaded_at'))}. {EXTRACT_PAGE}"
+            f"Ottawa: Health Canada. {accessed} {EXTRACT_PAGE}"
         ),
         "licence": LICENCE,
         "caveat": CAVEAT,
     }
+    if not meta.get("downloaded_at"):
+        block["built_from"] = (
+            "A local file given to `build --from-file`. The server did not download it, so the date of the download "
+            "and the date Health Canada published it are not recorded."
+        )
     if newer is not None:
         block["newer_extract_available"] = newer
         if newer:

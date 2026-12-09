@@ -593,3 +593,19 @@ def test_the_note_about_a_newer_extract_names_both_ways_to_build():
     )
     assert block["newer_extract_available"] is True
     assert "`uvx canada-vigilance-mcp build` (or `canada-vigilance-mcp build` after `pip install`)" in block["note"]
+
+
+def test_the_citation_of_a_database_built_from_a_local_file_gives_the_build_date():
+    # Before 0.1.4 such a database had no download date and the citation said "Accessed" with today's date, so it
+    # changed every day.
+    from canada_vigilance_mcp._source import source_block
+
+    local = source_block({"extract_date": "2026-08-31", "downloaded_at": None, "built_at": "2026-12-01T10:00:00Z"})
+    assert "Ottawa: Health Canada. Database built from a local file on 1 December 2026. https://" in local["citation"]
+    assert "Accessed" not in local["citation"]
+    assert "local file" in local["built_from"]
+    downloaded = source_block(
+        {"extract_date": "2026-08-31", "downloaded_at": "2026-12-08T09:00:00Z", "built_at": "2026-12-09T10:00:00Z"}
+    )
+    assert "Ottawa: Health Canada. Accessed 8 December 2026. https://" in downloaded["citation"]
+    assert "built_from" not in downloaded
