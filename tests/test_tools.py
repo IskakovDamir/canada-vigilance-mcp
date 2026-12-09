@@ -450,6 +450,22 @@ async def test_an_unknown_argument_is_refused_over_mcp(db_manager):
         assert not status.is_error
 
 
+def test_get_report_separates_citations_from_the_literature_flag(db_manager):
+    # Before 0.1.4 get_report("28") returned literature_references ["N"], the letter that 218,600 rows of the
+    # 2026-08-31 extract hold in place of a citation.
+    plain = get_report("28")
+    assert plain["literature_references"] == []
+    assert plain["literature_reference_flag"] == "N"
+    assert any("does not explain the letters" in n for n in plain["notes"])
+    cited = get_report("000212184")
+    assert cited["literature_references"] == [
+        'Sirois F. "Visual Hallucinations and Metoprolol". Psychosomatics. 2006 DEC;47:537-538.',
+        "Sirois F. Metoprolol: Delirium and visual hallucinations: 2 case reports.. Reactions Weekly. 2007 JAN 20;1135:22-23.",
+    ]
+    assert "literature_reference_flag" not in cited
+    assert not any("literature_reference_flag" in n for n in cited["notes"])
+
+
 def test_get_report_keeps_a_product_name_with_a_line_break(db_manager):
     result = get_report("907298215")
     oxycodone = next(p for p in result["products"] if p["report_drug_id"] == 4426739)
