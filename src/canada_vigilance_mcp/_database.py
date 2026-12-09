@@ -37,8 +37,8 @@ FRESHNESS_FILE = "freshness.json"
 LOCK_FILE = "build.lock"
 FRESHNESS_INTERVAL = 24 * 3600
 LOCK_STALE_AFTER = 15 * 60
-# Measured on the 2026-08-31 extract: a 365 MB ZIP and a database of about 1.3 GB, and a rebuild keeps the old
-# database until the new one is complete.
+# Measured on the 2026-08-31 extract: a 365 MB ZIP and a database of 1.65 GB (1.3 GB with the schema of 0.1.3), and a
+# rebuild keeps the old database until the new one is complete.
 MIN_FREE_BYTES = 3_000_000_000
 
 
@@ -164,7 +164,7 @@ def _disk_check(folder: Path) -> None:
     if free < MIN_FREE_BYTES:
         raise ToolError(
             f"Only {free / 1e9:.1f} GB are free under {folder}; building the database needs about "
-            f"{MIN_FREE_BYTES / 1e9:.0f} GB (365 MB download plus a 1.6 GB database). Free some space or set "
+            f"{MIN_FREE_BYTES / 1e9:.0f} GB (365 MB download plus a 1.65 GB database). Free some space or set "
             "CANADA_VIGILANCE_MCP_CACHE_DIR to a folder on a larger disk."
         )
 
