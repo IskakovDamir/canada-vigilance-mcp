@@ -94,12 +94,18 @@ def build_command(force: bool, keep_zip: bool, from_file: Path | None) -> None:
 @run_app.command(name="status")
 def status_command() -> None:
     """Show the extract date, build date and load checks of the local database."""
-    from canada_vigilance_mcp._database import current_meta, database_path, freshness
+    from canada_vigilance_mcp._database import built_by_another_version, current_meta, database_path, freshness
     from canada_vigilance_mcp._source import BUILD_COMMAND
 
     meta = current_meta()
     if meta is None:
-        click.echo(f"No database at {database_path()}. Run {BUILD_COMMAND}.")
+        if built_by_another_version():
+            click.echo(
+                f"The database at {database_path()} was built by an earlier version of this package and has to be "
+                f"rebuilt. Run {BUILD_COMMAND}."
+            )
+        else:
+            click.echo(f"No database at {database_path()}. Run {BUILD_COMMAND}.")
         sys.exit(1)
     shown = {k: meta.get(k) for k in ("extract_name", "extract_date", "source_last_modified", "built_at")}
     shown["database"] = str(database_path())

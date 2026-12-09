@@ -187,6 +187,16 @@ def current_meta(path: Path | None = None) -> dict[str, Any] | None:
     return meta if meta.get("schema_version") == SCHEMA_VERSION else None
 
 
+def built_by_another_version(path: Path | None = None) -> bool:
+    """Say whether the database file was built with another schema version, so that it has to be rebuilt."""
+    path = path or database_path()
+    try:
+        with sqlite3.connect(f"file:{path}?mode=ro", uri=True) as connection:
+            return read_meta(connection).get("schema_version") != SCHEMA_VERSION
+    except sqlite3.Error:
+        return False
+
+
 def build(
     *,
     force: bool = False,
@@ -341,10 +351,15 @@ class Manager:
                 if os.environ.get("CANADA_VIGILANCE_MCP_OFFLINE") != "1":
                     self._maybe_check_freshness()
                 return self._database
+            state = (
+                "on this machine was built by an earlier version of this server and has to be rebuilt"
+                if built_by_another_version(path)
+                else "has not been built yet"
+            )
             if os.environ.get("CANADA_VIGILANCE_MCP_AUTO_BUILD", "1") == "0":
                 raise ToolError(
-                    f"The Canada Vigilance database has not been built yet. Run {BUILD_COMMAND} in a terminal "
-                    "once (it downloads about 365 MB from Health Canada and takes a few minutes)."
+                    f"The Canada Vigilance database {state}. Run {BUILD_COMMAND} in a terminal once (it downloads "
+                    "about 365 MB from Health Canada and takes a few minutes)."
                 )
             running = self._thread is not None and self._thread.is_alive()
             lock = BuildLock(path.parent)
@@ -361,7 +376,7 @@ class Manager:
             if not running:
                 self._start_build()
                 raise ToolError(
-                    "The Canada Vigilance database is not on this machine yet, so the server has started building "
+                    f"The Canada Vigilance database {state}, so the server has started building "
                     "it: it downloads the Health Canada data extract (about 365 MB) and loads it into SQLite, "
                     "which takes a few minutes. Call the tool again in a few minutes. To build it ahead of time, "
                     f"run {BUILD_COMMAND} in a terminal."

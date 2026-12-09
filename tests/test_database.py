@@ -1,5 +1,6 @@
 import json
 import os
+import sqlite3
 import subprocess
 import sys
 import time
@@ -162,6 +163,40 @@ def test_manager_without_auto_build_explains_the_cli(monkeypatch):
         ToolError, match=r"Run `uvx canada-vigilance-mcp build` \(or `canada-vigilance-mcp build` after"
     ):
         Manager().database()
+
+
+def _make_the_database_look_older(cache) -> None:
+    with sqlite3.connect(cache / "canada_vigilance.sqlite") as connection:
+        connection.execute("UPDATE meta SET value = '1' WHERE key = 'schema_version'")
+
+
+def test_a_database_of_an_earlier_schema_is_rebuilt_and_the_answer_says_why(isolated_cache, health_canada):
+    # 0.1.4 changes the schema, so a database built by 0.1.3 must be rebuilt and must not answer in the meantime.
+    build(http=health_canada.client())
+    _make_the_database_look_older(isolated_cache)
+    assert current_meta() is None
+    manager = Manager(http=health_canada.client())
+    with pytest.raises(ToolError, match="was built by an earlier version of this server .* has started building"):
+        manager.database()
+    manager._thread.join(timeout=30)
+    assert manager.status.stage == "done"
+    assert manager.database().meta()["schema_version"] == _database.SCHEMA_VERSION
+    assert health_canada.gets() == 2
+
+
+def test_a_database_of_an_earlier_schema_without_auto_build(isolated_cache, health_canada, monkeypatch):
+    from click.testing import CliRunner
+
+    from canada_vigilance_mcp.main import run_app
+
+    build(http=health_canada.client())
+    _make_the_database_look_older(isolated_cache)
+    monkeypatch.setenv("CANADA_VIGILANCE_MCP_AUTO_BUILD", "0")
+    with pytest.raises(ToolError, match="built by an earlier version of this server and has to be rebuilt. Run `uvx"):
+        Manager().database()
+    status = CliRunner().invoke(run_app, ["status"])
+    assert status.exit_code == 1
+    assert "was built by an earlier version of this package" in status.output
 
 
 def test_current_meta_ignores_a_missing_or_foreign_file(isolated_cache):
