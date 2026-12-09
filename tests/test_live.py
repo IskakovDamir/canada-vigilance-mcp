@@ -65,7 +65,7 @@ BRAND_COUNTS = [
     ({"brand_names": ["GRAVOL"], "reaction_terms": ["Nausea"]}, 183),
     ({"brand_names": ["GRAVOL"], "reaction_terms": ["Gastrointestinal disorders"]}, 291),
 ]
-# The 20 active ingredients that fixed the ingredient rule of 0.1.4. The third number is what 0.1.3 returned.
+# The active ingredients that fixed the ingredient rule of 0.1.4. The third number is what 0.1.3 returned.
 INGREDIENT_COUNTS = [
     ("dimenhydrinate", 1099, 1099),
     ("cyclobenzaprine", 685, 685),
@@ -87,6 +87,17 @@ INGREDIENT_COUNTS = [
     ("magnesium hydroxide", 421, 402),
     ("pregabalin", 5254, 5250),
     ("umeclidinium bromide", 2894, 2760),
+    # Product names with letters outside A to Z, which decide how the names are put in capitals.
+    ("wasp venom protein", 1, 2),
+    ("levonorgestrel", 10170, 10167),
+    ("darbepoetin alfa", 815, 817),
+]
+# Searched on Health Canada's site after the count of 0.1.4 had been written down.
+PREDICTED_COUNTS = [
+    ("atorvastatin", 5717, 4668),
+    ("duloxetine", 3074, 2189),
+    ("amlodipine", 3599, 3024),
+    ("acetaminophen", 15144, 14100),
 ]
 
 
@@ -233,11 +244,18 @@ def test_ingredient_counts_match_health_canada_online_search(checked_extract, in
     assert next(r for r in found if r["name"] == ingredient)["reports_as_suspect"] == health_canada
 
 
+@pytest.mark.parametrize(("ingredient", "health_canada", "version_0_1_3"), PREDICTED_COUNTS)
+def test_predicted_ingredient_counts_match_health_canada_online_search(
+    checked_extract, ingredient, health_canada, version_0_1_3
+):
+    assert summarize_reports(ingredients=[ingredient])["reports"] == health_canada
+
+
 def test_the_rule_of_0_1_3_gave_the_counts_recorded_for_it(checked_extract):
     # The 0.1.3 column of docs/validation.md: products that list the ingredient plus products whose brand name is
     # the ingredient name, matched on the product id, with reports that have no initial received date counted.
     connection = _connection()
-    for ingredient, _, version_0_1_3 in INGREDIENT_COUNTS:
+    for ingredient, _, version_0_1_3 in INGREDIENT_COUNTS + PREDICTED_COUNTS:
         count = connection.execute(
             "SELECT COUNT(DISTINCT d.report_id) FROM report_drug d JOIN labels l ON l.label_id = d.role_id "
             "WHERE l.value = 'Suspect' AND d.drug_product_id IN (SELECT drug_product_id FROM drug_product_ingredients "
@@ -246,6 +264,47 @@ def test_the_rule_of_0_1_3_gave_the_counts_recorded_for_it(checked_extract):
             {"name": ingredient},
         ).fetchone()[0]
         assert count == version_0_1_3, ingredient
+
+
+def test_the_number_of_ingredient_names_whose_count_changed_in_0_1_4(checked_extract):
+    # docs/validation.md and CHANGELOG.md: for how many active ingredient names the rule of 0.1.3 (see the test
+    # above) and the rule of 0.1.4 give different counts.
+    connection = _connection()
+    by_name: dict[str, set[int]] = {}
+    by_product: dict[int, set[int]] = {}
+    undated: set[int] = set()
+    for product_id, name, report_id, dated in connection.execute(
+        "SELECT d.drug_product_id, d.drugname_upper, d.report_id, r.date_initial_received IS NOT NULL "
+        "FROM report_drug d JOIN labels l ON l.label_id = d.role_id JOIN reports r ON r.report_id = d.report_id "
+        "WHERE l.value = 'Suspect' AND EXISTS (SELECT 1 FROM reactions x WHERE x.report_id = d.report_id)"
+    ):
+        by_name.setdefault(name, set()).add(report_id)
+        by_product.setdefault(product_id, set()).add(report_id)
+        if not dated:
+            undated.add(report_id)
+    products_named: dict[str, set[int]] = {}
+    for product_id, name in connection.execute("SELECT drug_product_id, LOWER(drugname) FROM drug_products"):
+        products_named.setdefault(name, set()).add(product_id)
+    listing: dict[str, set[int]] = {}
+    names: dict[str, set[str]] = {}
+    for product_id, name, ingredient in connection.execute(
+        "SELECT drug_product_id, drugname, LOWER(active_ingredient_name) FROM drug_product_ingredients"
+    ):
+        listing.setdefault(ingredient, set()).add(product_id)
+        names.setdefault(ingredient, set()).add(name)
+    empty: set[int] = set()
+    with_reports = lower = higher = tenth = large = large_changed = 0
+    for ingredient, products in listing.items():
+        old = len(empty.union(*(by_product.get(p, empty) for p in products | products_named.get(ingredient, empty))))
+        new = len(empty.union(*(by_name.get(n, empty) for n in names[ingredient])) - undated)
+        with_reports += bool(old or new)
+        lower += old < new
+        higher += old > new
+        tenth += old != new and abs(old - new) > 0.1 * max(old, new)
+        large += max(old, new) >= 1000
+        large_changed += max(old, new) >= 1000 and old != new
+    assert (len(listing), with_reports) == (20509, 18308)
+    assert (lower + higher, lower, higher, tenth, large, large_changed) == (7031, 6839, 192, 4330, 1826, 1547)
 
 
 def test_an_ingredient_with_a_reaction_term_matches_health_canada(checked_extract):
@@ -338,5 +397,10 @@ def test_numbers_quoted_in_the_readme_and_the_notes(checked_extract):
     # README examples.
     top = top_reactions(brand_names=["GRAVOL"], limit=2)["terms"]
     assert [(t["term"], t["reports"]) for t in top] == [("Nausea", 183), ("Fatigue", 150)]
+    infarct = search_reaction_terms("infarct")["results"][0]
+    assert (infarct["term"], infarct["reports"]) == ("Myocardial infarction", 9529)
+    by_ingredient = products_for_reaction(["Serotonin syndrome"], group_by="ingredient", limit=5)["products"]
+    assert by_ingredient[0] == {"ingredient": "paroxetine", "reports": 117}
+    assert summarize_reports(ingredients=["warfarin"])["reports"] == 3258
     first = search_products("gravol", match="begins_with")["results"][0]
     assert (first["name"], first["products"], first["reports_as_suspect"]) == ("GRAVOL", 5, 615)
