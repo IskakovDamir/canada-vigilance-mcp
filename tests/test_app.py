@@ -44,4 +44,4 @@ def test_cli_status_without_a_database():
 
     result = CliRunner().invoke(run_app, ["status"])
     assert result.exit_code == 1
-    assert "Run `canada-vigilance-mcp build`" in result.output
+    assert "Run `uvx canada-vigilance-mcp build` (or `canada-vigilance-mcp build` after `pip install`)" in result.output

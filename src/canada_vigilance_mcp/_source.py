@@ -13,6 +13,9 @@ CAVEAT_URL = (
     "https://www.canada.ca/en/health-canada/services/drugs-health-products/medeffect-canada/adverse-reaction-database/"
     "medeffect-canada-caveat-privacy-statement-interpretation-data-extract-vigilance-adverse-reaction-online-database.html"
 )
+# People who start the server with uvx have no `canada-vigilance-mcp` command on their PATH, so every message that
+# asks for a build names both ways of running it.
+BUILD_COMMAND = "`uvx canada-vigilance-mcp build` (or `canada-vigilance-mcp build` after `pip install`)"
 LICENCE = (
     "Open Government Licence - Canada (https://open.canada.ca/en/open-government-licence-canada). "
     "Contains information licensed under the Open Government Licence - Canada."
@@ -61,6 +64,6 @@ def source_block(meta: dict[str, Any], freshness: dict[str, Any] | None = None) 
         if newer:
             block["note"] = (
                 f"Health Canada has published a newer extract ({freshness['remote_last_modified']}). "  # type: ignore[index]
-                "Run `canada-vigilance-mcp build` to update the local database."
+                f"Run {BUILD_COMMAND} to update the local database."
             )
     return block

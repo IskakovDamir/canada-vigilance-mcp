@@ -503,3 +503,14 @@ def test_a_report_without_reaction_terms_is_not_counted(db_manager):
     report = get_report("000099507")
     assert {p["brand_name"] for p in report["products"]} >= {"PARNATE", "LIBRIUM", "PROSTIGMIN"}
     assert report["reactions"] == []
+
+
+def test_the_note_about_a_newer_extract_names_both_ways_to_build():
+    from canada_vigilance_mcp._source import source_block
+
+    block = source_block(
+        {"extract_date": "2026-08-31", "source_last_modified": "Thu, 03 Dec 2026 19:28:50 GMT"},
+        {"remote_last_modified": "Sat, 02 Jan 2027 10:00:00 GMT"},
+    )
+    assert block["newer_extract_available"] is True
+    assert "`uvx canada-vigilance-mcp build` (or `canada-vigilance-mcp build` after `pip install`)" in block["note"]

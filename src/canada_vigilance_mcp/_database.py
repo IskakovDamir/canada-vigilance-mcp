@@ -24,6 +24,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 
 from canada_vigilance_mcp._extract import Extract
 from canada_vigilance_mcp._http import HttpClient
+from canada_vigilance_mcp._source import BUILD_COMMAND
 from canada_vigilance_mcp._store import SCHEMA_VERSION, build_database, read_meta
 
 EXTRACT_URL = (
@@ -342,8 +343,8 @@ class Manager:
                 return self._database
             if os.environ.get("CANADA_VIGILANCE_MCP_AUTO_BUILD", "1") == "0":
                 raise ToolError(
-                    "The Canada Vigilance database has not been built yet. Run `canada-vigilance-mcp build` in a "
-                    "terminal once (it downloads about 365 MB from Health Canada and takes a few minutes)."
+                    f"The Canada Vigilance database has not been built yet. Run {BUILD_COMMAND} in a terminal "
+                    "once (it downloads about 365 MB from Health Canada and takes a few minutes)."
                 )
             running = self._thread is not None and self._thread.is_alive()
             lock = BuildLock(path.parent)
@@ -363,7 +364,7 @@ class Manager:
                     "The Canada Vigilance database is not on this machine yet, so the server has started building "
                     "it: it downloads the Health Canada data extract (about 365 MB) and loads it into SQLite, "
                     "which takes a few minutes. Call the tool again in a few minutes. To build it ahead of time, "
-                    "run `canada-vigilance-mcp build` in a terminal."
+                    f"run {BUILD_COMMAND} in a terminal."
                 )
             raise ToolError(
                 f"The Canada Vigilance database is still being built ({self.status.describe()}, started "

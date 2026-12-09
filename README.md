@@ -30,7 +30,7 @@ canada-vigilance-mcp build
 canada-vigilance-mcp
 ```
 
-`canada-vigilance-mcp` alone runs the server over stdio. `canada-vigilance-mcp --transport streamable-http --port 8000` serves it over HTTP on 127.0.0.1. `canada-vigilance-mcp status` prints the extract date and the load checks of the local database, and `canada-vigilance-mcp build --from-file extract_extrait.zip` builds from a ZIP you downloaded yourself.
+`canada-vigilance-mcp` alone runs the server over stdio. `canada-vigilance-mcp --transport streamable-http --port 8000` serves it over HTTP on 127.0.0.1. `canada-vigilance-mcp status` prints the extract date and the load checks of the local database, and `canada-vigilance-mcp build --from-file extract_extrait.zip` builds from a ZIP you downloaded yourself. Without `pip install`, put `uvx` in front of each command, for example `uvx canada-vigilance-mcp status`.
 
 ## Connect it to a client
 
@@ -104,7 +104,7 @@ The test fixtures in `tests/fixtures` are a 94-report subset of the 2026-08-31 e
 - The extract's ingredient list mixes synonyms of one ingredient (for example infliximab and "infliximab, ca2 igg") with the ingredients of combination products, and about a third of the product records list no ingredient at all. `summarize_reports` therefore gives the number of matched products that list more than one ingredient name as an upper bound on combination products.
 - The six serious criteria (death, life threatening, hospitalization, disability, congenital anomaly, other medically important condition) are coded 1 and 2 in the extract, and Health Canada's online database does not display them. The server reads 1 as yes and 2 as no: in the 2026-08-31 extract, 93,712 of the 94,155 reports coded 1 for death have the outcome Fatal. Older reports often leave all six blank.
 - Only the English text columns are loaded; the extract repeats every label in French.
-- The server checks Health Canada for a newer extract at most once a day and says so in the `source` block. It does not rebuild on its own; run `canada-vigilance-mcp build` to update.
+- The server checks Health Canada for a newer extract at most once a day and says so in the `source` block. It does not rebuild on its own; run `uvx canada-vigilance-mcp build` (or `canada-vigilance-mcp build` after `pip install`) to update.
 - The download needs about 3 GB of free disk space while the database is being built. Set `CANADA_VIGILANCE_MCP_CACHE_DIR` to use a folder on another disk.
 
 ## Related work

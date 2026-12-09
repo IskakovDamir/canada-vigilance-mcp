@@ -20,7 +20,7 @@ uv run pytest
 uvx ruff check . && uvx ruff format --check .
 ```
 
-The offline tests run on fixtures and need no network. `uv run pytest --live` also checks the counts of `docs/validation.md` against the database in your user cache folder, which `canada-vigilance-mcp build` creates. Set `CANADA_VIGILANCE_MCP_CACHE_DIR` to keep downloads and caches in a folder of your choice.
+The offline tests run on fixtures and need no network. `uv run pytest --live` also checks the counts of `docs/validation.md` against the database in your user cache folder, which `uv run canada-vigilance-mcp build` creates. Set `CANADA_VIGILANCE_MCP_CACHE_DIR` to keep downloads and caches in a folder of your choice.
 
 ## What every change has to keep
 

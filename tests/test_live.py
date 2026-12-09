@@ -36,7 +36,7 @@ def real_database(monkeypatch):
     monkeypatch.delenv("CANADA_VIGILANCE_MCP_CACHE_DIR", raising=False)
     meta = _database.current_meta()
     if meta is None:
-        pytest.skip("no local database; run `canada-vigilance-mcp build` first")
+        pytest.skip("no local database; run `uvx canada-vigilance-mcp build` first")
     if meta["extract_date"] != "2026-08-31":
         pytest.skip(f"the local database holds the extract to {meta['extract_date']}, not the one checked")
     _database.use_manager(None)

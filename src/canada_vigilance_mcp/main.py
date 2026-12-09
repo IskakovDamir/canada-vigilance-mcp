@@ -95,10 +95,11 @@ def build_command(force: bool, keep_zip: bool, from_file: Path | None) -> None:
 def status_command() -> None:
     """Show the extract date, build date and load checks of the local database."""
     from canada_vigilance_mcp._database import current_meta, database_path, freshness
+    from canada_vigilance_mcp._source import BUILD_COMMAND
 
     meta = current_meta()
     if meta is None:
-        click.echo(f"No database at {database_path()}. Run `canada-vigilance-mcp build`.")
+        click.echo(f"No database at {database_path()}. Run {BUILD_COMMAND}.")
         sys.exit(1)
     shown = {k: meta.get(k) for k in ("extract_name", "extract_date", "source_last_modified", "built_at")}
     shown["database"] = str(database_path())

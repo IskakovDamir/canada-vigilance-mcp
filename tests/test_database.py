@@ -157,7 +157,10 @@ def test_manager_reports_a_failed_build_and_retries(health_canada):
 
 def test_manager_without_auto_build_explains_the_cli(monkeypatch):
     monkeypatch.setenv("CANADA_VIGILANCE_MCP_AUTO_BUILD", "0")
-    with pytest.raises(ToolError, match="Run `canada-vigilance-mcp build`"):
+    # People who start the server with uvx have no canada-vigilance-mcp command, so the message names both ways.
+    with pytest.raises(
+        ToolError, match=r"Run `uvx canada-vigilance-mcp build` \(or `canada-vigilance-mcp build` after"
+    ):
         Manager().database()
 
 
