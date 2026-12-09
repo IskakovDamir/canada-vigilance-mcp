@@ -1,5 +1,6 @@
 import io
 import zipfile
+from collections import namedtuple
 from pathlib import Path
 
 import httpx
@@ -11,6 +12,8 @@ from canada_vigilance_mcp._http import HttpClient
 from canada_vigilance_mcp._store import build_database
 
 pytest_plugins = ("pytest_asyncio",)
+
+DiskUsage = namedtuple("DiskUsage", "total used free")
 
 FIXTURES = Path(__file__).parent / "fixtures" / "cvponline_extract_20260831"
 
@@ -36,6 +39,8 @@ def isolated_cache(tmp_path, monkeypatch):
     cache = tmp_path / "cache"
     monkeypatch.setenv("CANADA_VIGILANCE_MCP_CACHE_DIR", str(cache))
     monkeypatch.setenv("CANADA_VIGILANCE_MCP_OFFLINE", "1")
+    # The build refuses to start on a nearly full disk, and the tests must not depend on this machine's free space.
+    monkeypatch.setattr(_database.shutil, "disk_usage", lambda _: DiskUsage(10**12, 0, 10**12))
     _database.use_manager(None)
     yield cache
     _database.use_manager(None)
