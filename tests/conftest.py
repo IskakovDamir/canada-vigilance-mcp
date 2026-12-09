@@ -1,4 +1,5 @@
 import io
+import os
 import zipfile
 from collections import namedtuple
 from pathlib import Path
@@ -16,6 +17,9 @@ pytest_plugins = ("pytest_asyncio",)
 DiskUsage = namedtuple("DiskUsage", "total used free")
 
 FIXTURES = Path(__file__).parent / "fixtures" / "cvponline_extract_20260831"
+# The cache folder the caller asked for, read before the fixture below points every test at a folder of its own.
+# The live tests use it, so that `CANADA_VIGILANCE_MCP_CACHE_DIR=... pytest --live` checks the database built there.
+CALLER_CACHE_DIR = os.environ.get("CANADA_VIGILANCE_MCP_CACHE_DIR")
 
 
 def pytest_addoption(parser: pytest.Parser) -> None:
