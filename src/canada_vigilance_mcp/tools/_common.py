@@ -120,31 +120,69 @@ def normalise_date(text: str | None, *, end: bool) -> str | None:
     return f"{year}-12-31" if end else f"{year}-01-01"
 
 
+INGREDIENT_NOTE = (
+    "An active ingredient selects reports by product name, as Health Canada's online search does: a report counts "
+    "when the name of a product it reports in the chosen role, written in capitals, is the name of a product record "
+    "that lists the ingredient. Product records with the same name can list different ingredients and a "
+    "combination product lists several, so product_names shows the names that contributed and how many of the "
+    "counted reports name each."
+)
+
+
 @dataclass
 class Selection:
-    """The products an answer is about."""
+    """The products an answer is about.
+
+    Brand names select product records, and reports are matched on the record's id. Active ingredients select
+    product names, and reports are matched on the product name in capitals (see :func:`select_products`).
+    """
 
     product_ids: list[int]
+    product_names: list[str]
     brand_names: list[str]
     ingredients: list[str]
     role: str
     products: list[dict[str, Any]]
     multi_ingredient_products: int
 
-    def describe(self) -> dict[str, Any]:
-        """Describe the selection for the response."""
-        shown = self.products[:50]
+    def describe(self, connection: sqlite3.Connection, reports_sql: str, params: list[Any]) -> dict[str, Any]:
+        """Describe the selection for the response; ``reports_sql`` selects the ids of the counted reports."""
         data: dict[str, Any] = {
             "brand_names": self.brand_names,
             "ingredients": self.ingredients,
             "role": self.role,
             "role_note": ROLE_NOTE[self.role],
-            "products_matched": len(self.product_ids),
-            "products": shown,
         }
-        if len(self.products) > len(shown):
-            data["products_note"] = f"{len(self.products) - len(shown)} more products matched and are counted."
+        if self.brand_names:
+            shown = self.products[:50]
+            data["products_matched"] = len(self.product_ids)
+            data["products"] = shown
+            if len(self.products) > len(shown):
+                data["products_note"] = f"{len(self.products) - len(shown)} more products matched and are counted."
+        if self.ingredients:
+            role_sql, role_params = role_filter(connection, self.role)
+            rows = connection.execute(
+                "SELECT UPPER(d.drugname) AS name, COUNT(DISTINCT d.report_id) AS n FROM report_drug d "
+                f"WHERE d.report_id IN ({reports_sql}) AND UPPER(d.drugname) IN (SELECT value FROM json_each(?))"
+                f"{role_sql} GROUP BY name ORDER BY n DESC, name",
+                [*params, json.dumps(self.product_names), *role_params],
+            ).fetchall()
+            data["product_names_matched"] = len(self.product_names)
+            data["product_names"] = [{"name": r[0], "reports": r[1]} for r in rows[:50]]
+            data["product_names_note"] = INGREDIENT_NOTE + (
+                f" {len(rows) - 50} more names with reports are counted and not shown." if len(rows) > 50 else ""
+            )
         return data
+
+
+def role_filter(connection: sqlite3.Connection, role: str, alias: str = "d") -> tuple[str, list[Any]]:
+    """Return a WHERE fragment (starting with AND, or empty) that keeps report rows in ``role``, and its parameters."""
+    if role == "any":
+        return "", []
+    return (
+        f" AND {alias}.role_id IN (SELECT value FROM json_each(?))",
+        [json.dumps(label_ids(connection, ROLE_LABELS[role]))],
+    )
 
 
 def _suggest(connection: sqlite3.Connection, column: str, table: str, name: str) -> list[str]:
@@ -162,13 +200,36 @@ def _suggest(connection: sqlite3.Connection, column: str, table: str, name: str)
     return []
 
 
+def product_names_for_ingredient(connection: sqlite3.Connection, ingredient: str) -> list[str] | None:
+    """Return the product names through which Health Canada's search counts reports for an active ingredient.
+
+    Health Canada's online search counts a report for an ingredient when a product name on the report, written in
+    capitals, equals the product name of a row of the ingredient list that carries the ingredient. The match is on
+    the text of the name: every report that names a product called CEFOTAXIME counts for cefodizime, because one
+    product record with that name lists cefodizime. This rule reproduced all 20 ingredient counts read from the
+    search on 2026-12-08 and 2026-12-09, and matching on the product id or on the brand name being the ingredient
+    name did not (docs/validation.md).
+
+    A product name that the ingredient list writes with lower-case letters can never equal a name in capitals, so
+    only names in capitals are returned. ``None`` means that no product lists the ingredient at all.
+    """
+    rows = connection.execute(
+        "SELECT DISTINCT drugname, drugname = UPPER(drugname) FROM drug_product_ingredients "
+        "WHERE active_ingredient_name = ? COLLATE NOCASE",
+        (ingredient,),
+    ).fetchall()
+    if not rows:
+        return None
+    return [name for name, in_capitals in rows if in_capitals]
+
+
 def select_products(
     connection: sqlite3.Connection,
     brand_names: list[str] | None,
     ingredients: list[str] | None,
     role: str,
 ) -> Selection:
-    """Resolve exact brand names and active ingredient names to product ids."""
+    """Resolve exact brand names to product records and active ingredient names to product names."""
     brand_names = [b.strip() for b in brand_names or [] if b.strip()]
     ingredients = [i.strip() for i in ingredients or [] if i.strip()]
     if not brand_names and not ingredients:
@@ -190,23 +251,17 @@ def select_products(
                 + " Use search_products to find the exact brand name."
             )
         ids.update({r[0]: r[1] for r in rows})
+    names: set[str] = set()
     for name in ingredients:
-        # Health Canada's online search counts, for an ingredient, the products that list it and the products whose
-        # brand name is the ingredient name (checked on 2026-12-08 against its counts for two ingredients).
-        rows = connection.execute(
-            "SELECT p.drug_product_id, p.drugname FROM drug_products p WHERE p.drug_product_id IN "
-            "(SELECT drug_product_id FROM drug_product_ingredients WHERE active_ingredient_name = ? COLLATE NOCASE) "
-            "OR p.drugname = ? COLLATE NOCASE",
-            (name, name),
-        ).fetchall()
-        if not rows:
+        found = product_names_for_ingredient(connection, name)
+        if found is None:
             hint = _suggest(connection, "active_ingredient_name", "drug_product_ingredients", name)
             raise ToolError(
                 f"No product lists the active ingredient {name!r}."
                 + (f" Similar ingredients: {hint}." if hint else "")
                 + " Use search_products with search_by='ingredient' to find the exact name."
             )
-        ids.update({r[0]: r[1] for r in rows})
+        names.update(found)
     counts = dict(
         connection.execute(
             "SELECT drug_product_id, COUNT(DISTINCT active_ingredient_name) FROM drug_product_ingredients "
@@ -220,6 +275,7 @@ def select_products(
     ]
     return Selection(
         product_ids=sorted(ids),
+        product_names=sorted(names),
         brand_names=brand_names,
         ingredients=ingredients,
         role=role,
@@ -313,22 +369,41 @@ def selected_reports_sql(
 ) -> tuple[str, list[Any]]:
     """Return SQL for the ids of reports that name the selected products in the chosen role and pass the filters.
 
-    Only reports with at least one reaction term count, as in Health Canada's online search: report 000099507 names
+    Product records chosen by brand name are matched on the product id of the report row, and product names chosen
+    by active ingredient on the product name of the report row in capitals. Only reports with at least one reaction term count, as in Health Canada's online search: report 000099507 names
     PARNATE (tranylcypromine) as suspect but has no reaction term in the 2026-08-31 extract, and the search leaves it
     out of the 197 tranylcypromine reports it shows (docs/validation.md).
     """
-    params: list[Any] = [json.dumps(selection.product_ids)]
-    role_sql = ""
-    if selection.role != "any":
-        role_sql = " AND d.role_id IN (SELECT value FROM json_each(?))"
-        params.append(json.dumps(label_ids(connection, ROLE_LABELS[selection.role])))
+    role_sql, role_params = role_filter(connection, selection.role)
+    parts: list[str] = []
+    params: list[Any] = []
+    if selection.product_ids:
+        parts.append(
+            "SELECT d.report_id FROM report_drug d WHERE d.drug_product_id IN (SELECT value FROM json_each(?))"
+            + role_sql
+        )
+        params += [json.dumps(selection.product_ids), *role_params]
+    if selection.product_names or not parts:
+        parts.append(
+            "SELECT d.report_id FROM report_drug d WHERE UPPER(d.drugname) IN (SELECT value FROM json_each(?))"
+            + role_sql
+        )
+        params += [json.dumps(selection.product_names), *role_params]
     where, filter_params = filters.sql(connection)
     sql = (
-        "SELECT r.report_id FROM reports r WHERE r.report_id IN (SELECT d.report_id FROM report_drug d "
-        f"WHERE d.drug_product_id IN (SELECT value FROM json_each(?)){role_sql}) "
+        f"SELECT r.report_id FROM reports r WHERE r.report_id IN ({' UNION '.join(parts)}) "
         f"AND EXISTS (SELECT 1 FROM reactions x WHERE x.report_id = r.report_id){where}"
     )
     return sql, params + filter_params
+
+
+def unfiltered_count(
+    connection: sqlite3.Connection, *, product_ids: Iterable[int] = (), product_names: Iterable[str] = ()
+) -> int:
+    """Count the reports that name these products as suspect, the number `summarize_reports` gives with no filter."""
+    selection = Selection(sorted(product_ids), sorted(product_names), [], [], "suspect", [], 0)
+    sql, params = selected_reports_sql(connection, selection, Filters())
+    return connection.execute(f"SELECT COUNT(*) FROM ({sql})", params).fetchone()[0]
 
 
 def duplicate_summary(connection: sqlite3.Connection, report_ids: list[int]) -> dict[str, Any]:

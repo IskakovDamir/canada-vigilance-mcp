@@ -19,7 +19,9 @@ from typing import Any
 
 from canada_vigilance_mcp._extract import COLUMNS, Extract, parse_date, to_int
 
-SCHEMA_VERSION = 1
+# Version 2 (package 0.1.4) adds the index on the product name in capitals, the reaction term table and the
+# ingredient group tables. A database with another version is rebuilt.
+SCHEMA_VERSION = 2
 FIRST_DATE = "1965-01-01"
 
 Progress = Callable[[str, int], None]
@@ -101,6 +103,9 @@ CREATE TABLE report_drug_indication (
 CREATE TABLE report_links (report_link_id INTEGER, report_id INTEGER, record_type_id INTEGER, report_link_no TEXT);
 CREATE TABLE literature_reference (report_id INTEGER, report_no TEXT, version_no INTEGER, seq INTEGER, reference TEXT);
 CREATE TABLE lookups (lookup TEXT, id INTEGER, code TEXT, english TEXT, french TEXT);
+CREATE TABLE reaction_terms (level TEXT, label_id INTEGER, term TEXT, reports INTEGER);
+CREATE TABLE ingredient_groups (group_id INTEGER, position INTEGER, ingredient TEXT);
+CREATE TABLE ingredient_group_products (group_id INTEGER, drugname TEXT);
 """
 
 
@@ -119,6 +124,9 @@ def _view(name: str, table: str, alias: str, columns: list[str]) -> str:
 
 INDEXES = (
     "CREATE INDEX idx_report_drug_product ON report_drug (drug_product_id, role_id, report_id)",
+    # Health Canada's ingredient search matches the product name of a report row, in capitals, against the product
+    # names of the ingredient list (docs/validation.md), so the name in capitals needs its own index.
+    "CREATE INDEX idx_report_drug_name ON report_drug (UPPER(drugname), role_id, report_id)",
     "CREATE INDEX idx_report_drug_report ON report_drug (report_id)",
     "CREATE INDEX idx_reactions_report ON reactions (report_id)",
     "CREATE INDEX idx_reactions_pt ON reactions (pt_id, report_id)",
@@ -130,6 +138,10 @@ INDEXES = (
     "CREATE INDEX idx_links_report ON report_links (report_id)",
     "CREATE INDEX idx_literature_report ON literature_reference (report_id)",
     "CREATE INDEX idx_reports_no ON reports (report_no)",
+    "CREATE INDEX idx_reaction_terms ON reaction_terms (term COLLATE NOCASE)",
+    "CREATE INDEX idx_ingredient_groups ON ingredient_groups (group_id, position)",
+    "CREATE INDEX idx_ingredient_groups_name ON ingredient_groups (ingredient COLLATE NOCASE)",
+    "CREATE INDEX idx_group_products ON ingredient_group_products (drugname, group_id)",
 )
 
 # Loading order, the target table and the extract columns that fill it (in the target table's column order).
@@ -349,6 +361,52 @@ def _batches(rows: Iterable[tuple], size: int = 50_000) -> Iterator[list[tuple]]
         yield batch
 
 
+def _derive_reaction_terms(connection: sqlite3.Connection) -> None:
+    """Fill ``reaction_terms`` with every preferred term and system organ class and its number of reports.
+
+    The number is the count of reports that list the term and have an initial received date, which is what the
+    counting tools give for the term with no other filter.
+    """
+    for level, column in (("preferred_term", "pt_id"), ("system_organ_class", "soc_id")):
+        connection.execute(
+            f"INSERT INTO reaction_terms SELECT ?, x.{column}, l.value, COUNT(DISTINCT x.report_id) FROM reactions x "
+            f"JOIN labels l ON l.label_id = x.{column} JOIN reports r ON r.report_id = x.report_id "
+            f"WHERE r.date_initial_received IS NOT NULL GROUP BY x.{column}",
+            (level,),
+        )
+
+
+def _derive_ingredient_groups(connection: sqlite3.Connection) -> None:
+    """Group the active ingredient names that select the same set of product names.
+
+    An ingredient selects reports through the product names of its rows in the ingredient list, and only a name
+    written in capitals can equal a report's product name in capitals. Two ingredient names with the same set of
+    such product names therefore always select the same reports: they are synonyms of one ingredient, or the
+    ingredients of products that exist only as a combination. Within a group the names are ordered by Health
+    Canada's ingredient id, lowest first.
+    """
+    names: dict[str, set[str]] = {}
+    first_id: dict[str, int] = {}
+    for ingredient, ingredient_id, drugname in connection.execute(
+        "SELECT LOWER(active_ingredient_name), active_ingredient_id, drugname FROM drug_product_ingredients "
+        "WHERE active_ingredient_name IS NOT NULL AND drugname = UPPER(drugname)"
+    ):
+        names.setdefault(ingredient, set()).add(drugname)
+        first_id[ingredient] = min(first_id.get(ingredient, ingredient_id), ingredient_id)
+    groups: dict[frozenset[str], list[str]] = {}
+    for ingredient, products in names.items():
+        groups.setdefault(frozenset(products), []).append(ingredient)
+    ordered = sorted(groups.items(), key=lambda item: min((first_id[i], i) for i in item[1]))
+    for group_id, (products, members) in enumerate(ordered, 1):
+        members.sort(key=lambda i: (first_id[i], i))
+        connection.executemany(
+            "INSERT INTO ingredient_groups VALUES (?, ?, ?)", [(group_id, n, i) for n, i in enumerate(members)]
+        )
+        connection.executemany(
+            "INSERT INTO ingredient_group_products VALUES (?, ?)", [(group_id, p) for p in sorted(products)]
+        )
+
+
 def build_database(
     extract: Extract,
     dest: Path,
@@ -389,6 +447,10 @@ def build_database(
         for view, table in VIEWS:
             columns = [r[1] for r in connection.execute(f"PRAGMA table_info({table})")]
             connection.execute(_view(view, table, "t", columns))
+        if progress is not None:
+            progress("deriving the reaction term and ingredient group tables", 0)
+        _derive_reaction_terms(connection)
+        _derive_ingredient_groups(connection)
         connection.commit()
         for number, statement in enumerate(INDEXES, 1):
             if progress is not None:

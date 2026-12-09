@@ -34,6 +34,20 @@ def _fixture_reports(brand: str, roles: frozenset[str] | None = frozenset({"Susp
         }
 
 
+def _fixture_ingredient_reports(ingredient: str) -> set[str]:
+    """Independently apply Health Canada's ingredient rule to the fixture files and return the report ids.
+
+    A report counts when it has a suspect row whose product name in capitals is the product name of an ingredient
+    row for the ingredient, when it has a reaction term and when it has an initial received date.
+    """
+    with Extract(FIXTURES) as extract:
+        names = {r[2] for r in extract.rows("drug_product_ingredients") if r[4].lower() == ingredient.lower()}
+        named = {r[1] for r in extract.rows("report_drug") if r[3].upper() in names and r[4] == "Suspect"}
+        with_reaction = {r[1] for r in extract.rows("reactions")}
+        dated = {r[0] for r in extract.rows("reports") if r[COLUMNS["reports"].index("DATINTRECEIVED")]}
+    return named & with_reaction & dated
+
+
 def _assert_source(result):
     source = result["source"]
     assert source["publisher"] == "Health Canada"
@@ -160,20 +174,62 @@ async def test_tools_over_mcp(db_manager):
         assert "No product is named" in bad.content[0].text
 
 
-def test_ingredient_selection_adds_products_named_after_the_ingredient(db_manager, fixture_db):
-    # Health Canada's ingredient search also counts products whose brand name is the ingredient name, even when the
-    # extract lists a salt for them (for example CYCLOBENZAPRINE listed as cyclobenzaprine hydrochloride).
-    with sqlite3.connect(fixture_db) as connection:
-        rows = connection.execute(
-            "SELECT p.drug_product_id, LOWER(p.drugname) FROM drug_products p "
-            "WHERE LOWER(p.drugname) IN (SELECT LOWER(active_ingredient_name) FROM drug_product_ingredients) "
-            "AND NOT EXISTS (SELECT 1 FROM drug_product_ingredients i WHERE i.drug_product_id = p.drug_product_id "
-            "AND LOWER(i.active_ingredient_name) = LOWER(p.drugname))"
-        ).fetchall()
-    assert rows, "the fixtures should hold at least one such product"
-    product_id, name = rows[0]
-    result = summarize_reports(ingredients=[name], role="any")
-    assert product_id in {p["drug_product_id"] for p in result["selection"]["products"]}
+def test_an_ingredient_counts_every_report_that_names_a_product_with_a_listed_name(db_manager):
+    # Health Canada's search shows 77 reports for cefodizime in the 2026-08-31 extract. One product record named
+    # CEFOTAXIME (42926) lists cefodizime and no report in the fixtures names it; the two fixture reports name the
+    # other record called CEFOTAXIME (28244), which lists only cefotaxime. They count because the name matches.
+    result = summarize_reports(ingredients=["cefodizime"])
+    assert result["reports"] == 2
+    assert _fixture_ingredient_reports("cefodizime") == {"701188", "1049760"}
+    assert result["selection"]["product_names"] == [{"name": "CEFOTAXIME", "reports": 2}]
+    assert "by product name" in result["selection"]["product_names_note"]
+    assert "products" not in result["selection"]
+    assert summarize_reports(ingredients=["CEFOTAXIME"])["reports"] == 2
+
+
+def test_a_product_named_after_an_ingredient_does_not_count_for_it(db_manager):
+    # Health Canada's search shows 1 report for guanethidine. Versions up to 0.1.3 added the product whose brand
+    # name is GUANETHIDINE, which lists guanethidine sulfate, and gave 25. In the fixtures report 000102220 names
+    # that product and report 000099671 names ISMELIN-ESIDRIX, the one product that lists guanethidine.
+    assert summarize_reports(brand_names=["GUANETHIDINE"])["reports"] == 1
+    result = summarize_reports(ingredients=["guanethidine"])
+    assert result["reports"] == 1
+    assert result["selection"]["product_names"] == [{"name": "ISMELIN-ESIDRIX", "reports": 1}]
+    assert _fixture_ingredient_reports("guanethidine") == {"99671"}
+
+
+def test_the_ingredient_rule_compares_the_report_name_in_capitals(db_manager):
+    # Report E2B_02059300 names "Trelegy Ellipta" in mixed case. The record TRELEGY ELLIPTA in capitals lists
+    # umeclidinium bromide, so the report counts for it. In the fixtures umeclidinium is listed only by the record
+    # written "Trelegy Ellipta", and a name with lower-case letters never equals a name in capitals.
+    assert summarize_reports(ingredients=["umeclidinium bromide"])["reports"] == 1
+    assert _fixture_ingredient_reports("umeclidinium bromide") == {"902059300"}
+    with_lower_case_name = summarize_reports(ingredients=["umeclidinium"])
+    assert with_lower_case_name["reports"] == 0
+    assert with_lower_case_name["selection"]["product_names_matched"] == 0
+    assert _fixture_ingredient_reports("umeclidinium") == set()
+    assert summarize_reports(brand_names=["trelegy ellipta"])["reports"] == 1
+
+
+@pytest.mark.parametrize(
+    "ingredient",
+    ["dimenhydrinate", "cefodizime", "guanethidine", "umeclidinium bromide", "acetaminophen", "codeine phosphate"],
+)
+def test_ingredient_counts_match_an_independent_count(db_manager, ingredient):
+    expected = _fixture_ingredient_reports(ingredient)
+    assert summarize_reports(ingredients=[ingredient])["reports"] == len(expected)
+    assert top_reactions(ingredients=[ingredient])["reports_for_selection"] == len(expected)
+    found = search_products(ingredient, search_by="ingredient", limit=100)["results"]
+    assert next(r for r in found if r["name"] == ingredient)["reports_as_suspect"] == len(expected)
+
+
+def test_brand_names_and_ingredients_are_counted_together(db_manager):
+    both = summarize_reports(brand_names=["GRAVOL"], ingredients=["cefodizime"])
+    assert both["reports"] == len(_fixture_reports("GRAVOL")) + 2
+    assert both["selection"]["products_matched"] == 1
+    assert both["selection"]["product_names"] == [{"name": "CEFOTAXIME", "reports": 2}]
+    with pytest.raises(ToolError, match="No product lists the active ingredient 'cefodizim'.*cefodizime"):
+        summarize_reports(ingredients=["cefodizim"])
 
 
 @pytest.mark.parametrize(

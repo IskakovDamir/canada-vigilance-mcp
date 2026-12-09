@@ -20,8 +20,8 @@ from canada_vigilance_mcp.tools._common import (
     database,
     duplicate_summary,
     flag,
-    label_ids,
     label_map,
+    role_filter,
     select_products,
     selected_reports_sql,
     source,
@@ -161,7 +161,7 @@ def summarize_reports(
         "often mark none even when serious."
     )
     return {
-        "selection": selection.describe(),
+        "selection": selection.describe(connection, sql, params),
         "filters": filters.describe(),
         "reports": len(rows),
         **duplicate_summary(connection, ids),
@@ -266,7 +266,7 @@ def top_reactions(
         for term, row in zip(terms, rows, strict=True):
             term["system_organ_class"] = socs.get(row[0])
     return {
-        "selection": selection.describe(),
+        "selection": selection.describe(connection, sql, params),
         "filters": filters.describe(),
         "level": level,
         "reports_for_selection": total,
@@ -336,12 +336,7 @@ def products_for_reaction(
     )
     params = [json.dumps(pt_ids), *params]
     total = connection.execute(f"SELECT COUNT(*) FROM ({reports_sql})", params).fetchone()[0]
-    role_sql, role_params = "", []
-    if role != "any":
-        from canada_vigilance_mcp.tools._common import ROLE_LABELS
-
-        role_sql = " AND d.role_id IN (SELECT value FROM json_each(?))"
-        role_params = [json.dumps(label_ids(connection, ROLE_LABELS[role]))]
+    role_sql, role_params = role_filter(connection, role)
     if group_by == "brand_name":
         name_sql = "UPPER(p.drugname)"
         join = "JOIN drug_products p ON p.drug_product_id = d.drug_product_id"

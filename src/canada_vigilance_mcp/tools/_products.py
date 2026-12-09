@@ -8,7 +8,7 @@ from typing import Any
 from mcp.server.mcpserver.exceptions import ToolError
 
 from canada_vigilance_mcp.mcp import mcp
-from canada_vigilance_mcp.tools._common import database, label_ids, source
+from canada_vigilance_mcp.tools._common import database, product_names_for_ingredient, source, unfiltered_count
 
 
 @mcp.tool()
@@ -53,58 +53,56 @@ def search_products(
     connection = db.connection()
     escaped = text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
     pattern = f"{escaped}%" if match == "begins_with" else f"%{escaped}%"
-    suspect = json.dumps(label_ids(connection, ["Suspect"]))
+    results: list[dict[str, Any]] = []
     if search_by == "brand_name":
         groups = connection.execute(
             "SELECT UPPER(drugname) AS name, json_group_array(drug_product_id) FROM drug_products "
             "WHERE drugname LIKE ? ESCAPE '\\' GROUP BY name",
             (pattern,),
         ).fetchall()
-    else:
-        groups = connection.execute(
-            "SELECT LOWER(active_ingredient_name) AS name, json_group_array(DISTINCT drug_product_id) "
-            "FROM drug_product_ingredients WHERE active_ingredient_name LIKE ? ESCAPE '\\' GROUP BY name",
-            (pattern,),
-        ).fetchall()
-        # Count products named after the ingredient too, as Health Canada's ingredient search does.
-        groups = [
-            (
-                name,
-                json.dumps(
-                    sorted(
-                        set(json.loads(ids))
-                        | {
-                            r[0]
-                            for r in connection.execute(
-                                "SELECT drug_product_id FROM drug_products WHERE drugname = ? COLLATE NOCASE", (name,)
-                            )
-                        }
-                    )
-                ),
+        for name, ids in groups:
+            product_ids = sorted(json.loads(ids))
+            results.append(
+                {
+                    "name": name,
+                    "products": len(product_ids),
+                    "reports_as_suspect": unfiltered_count(connection, product_ids=product_ids),
+                    "drug_product_ids": product_ids[:20],
+                    "active_ingredients": [
+                        r[0]
+                        for r in connection.execute(
+                            "SELECT DISTINCT LOWER(active_ingredient_name) FROM drug_product_ingredients "
+                            "WHERE drug_product_id IN (SELECT value FROM json_each(?)) ORDER BY 1 LIMIT 20",
+                            (ids,),
+                        )
+                    ],
+                }
             )
-            for name, ids in groups
+    else:
+        names = [
+            r[0]
+            for r in connection.execute(
+                "SELECT DISTINCT LOWER(active_ingredient_name) FROM drug_product_ingredients "
+                "WHERE active_ingredient_name LIKE ? ESCAPE '\\'",
+                (pattern,),
+            )
         ]
-    results: list[dict[str, Any]] = []
-    for name, ids in groups:
-        product_ids = json.loads(ids)
-        reports = connection.execute(
-            "SELECT COUNT(DISTINCT d.report_id) FROM report_drug d WHERE d.drug_product_id IN "
-            "(SELECT value FROM json_each(?)) AND d.role_id IN (SELECT value FROM json_each(?)) "
-            "AND EXISTS (SELECT 1 FROM reactions x WHERE x.report_id = d.report_id)",
-            (ids, suspect),
-        ).fetchone()[0]
-        entry: dict[str, Any] = {"name": name, "products": len(product_ids), "reports_as_suspect": reports}
-        if search_by == "brand_name":
-            entry["drug_product_ids"] = sorted(product_ids)[:20]
-            entry["active_ingredients"] = [
-                r[0]
-                for r in connection.execute(
-                    "SELECT DISTINCT LOWER(active_ingredient_name) FROM drug_product_ingredients "
-                    "WHERE drug_product_id IN (SELECT value FROM json_each(?)) ORDER BY 1 LIMIT 20",
-                    (ids,),
-                )
-            ]
-        results.append(entry)
+        # Ingredient names of one group select the same product names, so one count serves the whole group.
+        group_of = dict(
+            connection.execute(
+                "SELECT ingredient, group_id FROM ingredient_groups WHERE ingredient LIKE ? ESCAPE '\\'", (pattern,)
+            )
+        )
+        counted: dict[int, tuple[int, int]] = {}
+        for name in names:
+            group = group_of.get(name)
+            if group is None:
+                results.append({"name": name, "product_names": 0, "reports_as_suspect": 0})
+                continue
+            if group not in counted:
+                product_names = product_names_for_ingredient(connection, name) or []
+                counted[group] = (len(product_names), unfiltered_count(connection, product_names=product_names))
+            results.append({"name": name, "product_names": counted[group][0], "reports_as_suspect": counted[group][1]})
     results.sort(key=lambda e: (-e["reports_as_suspect"], e["name"]))
     return {
         "query": text,
@@ -116,8 +114,10 @@ def search_products(
             "Names are shown in capitals for brand names and lower case for ingredients; the tools match them "
             "without regard to case.",
             "reports_as_suspect is the number of reports that name a matching product as suspect, the rule Health "
-            "Canada's online search uses. For an ingredient, the matching products are those that list it and those "
-            "whose brand name is the ingredient name. It is a report count, not incidence or risk.",
+            "Canada's online search uses, and it equals what summarize_reports gives for the name with no filter. "
+            "For an ingredient, product_names is the number of product names whose product records list it, and a "
+            "report counts when it names a product with one of these names, as in Health Canada's search. The "
+            "numbers are report counts and say nothing about incidence or risk.",
         ],
         "source": source(db),
     }
