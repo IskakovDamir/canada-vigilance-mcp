@@ -1,0 +1,49 @@
+name: Live checks
+
+# Builds the database from the extract that Health Canada serves this week and runs the tests marked "live" against
+# it, so that a change of the download address or of the file format is noticed. The counts read from Health
+# Canada's online search belong to one extract and skip themselves on a newer one; the checks of the build, the load
+# checks, the tables and a few well-known names run on any extract. When the job fails, it opens an issue, or adds a
+# comment to the one that is already open.
+
+on:
+  schedule:
+    - cron: "43 4 * * 2"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: live-checks
+  cancel-in-progress: false
+
+jobs:
+  live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+      - name: Build the database from Health Canada's current extract
+        run: uv run --extra test canada-vigilance-mcp build
+      - name: Run the live tests against that database
+        run: uv run --extra test pytest --live -m live -q
+      - name: Open or update an issue when the build or the live tests fail
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title="Live checks failed"
+          today=$(date -u +%F)
+          number=$(gh issue list --state open --search "in:title \"$title\"" --json number --jq '.[0].number // empty')
+          if [ -n "$number" ]; then
+            gh issue comment "$number" --body "The live checks failed again on $today: $RUN_URL"
+          else
+            gh issue create --title "$title" --body "The weekly build from Health Canada's current extract or the live tests against it failed on $today. Health Canada may have changed the download address or the format of the extract. Run: $RUN_URL"
+          fi
