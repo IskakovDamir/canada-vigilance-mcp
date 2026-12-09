@@ -252,12 +252,12 @@ def top_reactions(
     total = _count(connection, sql, params)
     column = "pt_id" if level == "preferred_term" else "soc_id"
     rows = connection.execute(
-        f"SELECT x.{column}, COUNT(DISTINCT x.report_id) AS n FROM reactions x "
-        f"WHERE x.report_id IN ({sql}) GROUP BY x.{column} ORDER BY n DESC LIMIT ?",
+        f"SELECT x.{column}, COUNT(DISTINCT x.report_id) AS n, l.value FROM reactions x "
+        f"LEFT JOIN labels l ON l.label_id = x.{column} "
+        f"WHERE x.report_id IN ({sql}) GROUP BY x.{column} ORDER BY n DESC, l.value LIMIT ?",
         [*params, limit],
     ).fetchall()
-    names = label_map(connection, (r[0] for r in rows))
-    terms = [{"term": names.get(r[0], "not reported"), "reports": r[1]} for r in rows]
+    terms = [{"term": r[2] or "not reported", "reports": r[1]} for r in rows]
     if level == "preferred_term":
         socs = dict(
             connection.execute(

@@ -466,6 +466,15 @@ def test_get_report_separates_citations_from_the_literature_flag(db_manager):
     assert not any("literature_reference_flag" in n for n in cited["notes"])
 
 
+def test_top_reactions_orders_equal_counts_by_term(db_manager):
+    # Before 0.1.4 terms with the same count came in an arbitrary order.
+    for level in ("preferred_term", "system_organ_class"):
+        terms = top_reactions(brand_names=["GRAVOL"], level=level, limit=200)["terms"]
+        keys = [(-t["reports"], t["term"]) for t in terms]
+        assert keys == sorted(keys)
+        assert len({t["reports"] for t in terms}) < len(terms)
+
+
 def test_get_report_keeps_a_product_name_with_a_line_break(db_manager):
     result = get_report("907298215")
     oxycodone = next(p for p in result["products"] if p["report_drug_id"] == 4426739)
