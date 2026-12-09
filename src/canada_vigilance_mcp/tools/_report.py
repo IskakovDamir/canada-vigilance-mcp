@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from mcp.server.mcpserver.exceptions import ToolError
@@ -32,8 +33,10 @@ def get_report(report_number: str) -> dict[str, Any]:
     Parameters
     ----------
     report_number : str
-        The adverse reaction report number as Health Canada shows it, for example "000000028" or "E2B_02316714".
-        Leading zeros may be left out.
+        The adverse reaction report number as Health Canada shows it. It has one of two forms: nine digits, for
+        example "000000028", where leading zeros may be left out, or E2B_ and eight digits, for example
+        "E2B_02316714". Case does not matter and "E2B-02316714" is read the same way. Digits alone are read as
+        the nine-digit form first and as an E2B number if no such report exists.
 
     Returns
     -------
@@ -46,18 +49,32 @@ def get_report(report_number: str) -> dict[str, Any]:
         raise ToolError("Give a report number, for example 000000028.")
     db = database()
     connection = db.connection()
-    candidates = [text]
-    if text.isdigit():
-        candidates.append(text.zfill(9))
-    row = None
-    for candidate in candidates:
-        row = connection.execute("SELECT * FROM v_reports WHERE report_no = ?", (candidate,)).fetchone()
-        if row is not None:
-            break
-    if row is None and text.isdigit():
-        row = connection.execute("SELECT * FROM v_reports WHERE report_id = ?", (int(text),)).fetchone()
+
+    def find(number: str) -> Any:
+        return connection.execute("SELECT * FROM v_reports WHERE report_no = ?", (number,)).fetchone()
+
+    upper = text.upper()
+    e2b = re.fullmatch(r"(?:E2B[\s_-]*)?(\d{1,8})", upper)
+    e2b_number = f"E2B_{e2b.group(1).zfill(8)}" if e2b else None
+    twin_note = None
+    row = find(upper)
+    if row is None and upper.isdigit():
+        row = find(upper.zfill(9))
+        if row is not None and e2b_number and find(e2b_number) is not None:
+            twin_note = (
+                f"{text!r} was read as report {row['report_no']}. A different report is numbered {e2b_number}; "
+                "give the number with its E2B_ prefix to read that one."
+            )
+    if row is None and e2b_number:
+        row = find(e2b_number)
+    if row is None and upper.isdigit():
+        row = connection.execute("SELECT * FROM v_reports WHERE report_id = ?", (int(upper),)).fetchone()
     if row is None:
-        raise ToolError(f"No report numbered {text!r} is in the extract with data to {db.meta().get('extract_date')}.")
+        raise ToolError(
+            f"No report numbered {text!r} is in the extract with data to {db.meta().get('extract_date')}. Report "
+            "numbers have two forms: nine digits such as 000000028, where the leading zeros may be left out, and "
+            "E2B_ followed by eight digits such as E2B_02316714."
+        )
     report = dict(row)
     report_id = report["report_id"]
     criteria = {name: flag(report.pop(column)) for column, name in FLAGS}
@@ -121,6 +138,7 @@ def get_report(report_number: str) -> dict[str, Any]:
             "A report records what the reporter suspected or observed; it does not establish that a product caused "
             "the reaction. Only the latest version of a report is in the extract.",
             "serious_criteria lists the criteria the report marks as yes or no; criteria left blank are omitted.",
+            *([twin_note] if twin_note else []),
         ],
         "source": source(db),
     }

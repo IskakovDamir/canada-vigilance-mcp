@@ -371,6 +371,48 @@ def test_get_report_by_number(db_manager):
         get_report("999999999")
 
 
+@pytest.mark.parametrize(
+    "number",
+    [
+        "E2B_02059300",
+        "e2b_02059300",
+        "E2B-02059300",
+        "E2B 02059300",
+        "e2b02059300",
+        "02059300",
+        "2059300",
+        " 902059300 ",
+    ],
+)
+def test_get_report_reads_an_e2b_number_in_any_form(db_manager, number):
+    # Before 0.1.4 only the exact form E2B_02059300 was found.
+    assert get_report(number)["report"]["report_no"] == "E2B_02059300"
+
+
+def test_get_report_error_states_both_forms_of_a_report_number(db_manager):
+    with pytest.raises(ToolError, match=r"nine digits such as 000000028.*E2B_ followed by eight digits"):
+        get_report("E2B_99999999")
+    with pytest.raises(ToolError, match=r"nine digits such as 000000028.*E2B_ followed by eight digits"):
+        get_report("report 28")
+
+
+async def test_an_unknown_argument_is_refused_over_mcp(db_manager):
+    # Before 0.1.4 year=2019 was dropped without a word and the count for all years came back.
+    async with Client(canada_vigilance_mcp.mcp) as client:
+        bad = await client.call_tool("summarize_reports", {"brand_names": ["GRAVOL"], "year": 2019})
+        assert bad.is_error
+        message = bad.content[0].text
+        assert "summarize_reports: it has no argument named 'year'" in message
+        assert "date_from, date_to" in message
+        assert bad.structured_content is None
+        two = await client.call_tool("get_report", {"report_number": "28", "id": 1, "full": True})
+        assert two.is_error and "'id' or 'full'" in two.content[0].text
+        good = await client.call_tool("summarize_reports", {"brand_names": ["GRAVOL"], "date_from": "2019"})
+        assert not good.is_error
+        status = await client.call_tool("database_status", {})
+        assert not status.is_error
+
+
 def test_get_report_keeps_a_product_name_with_a_line_break(db_manager):
     result = get_report("907298215")
     oxycodone = next(p for p in result["products"] if p["report_drug_id"] == 4426739)
