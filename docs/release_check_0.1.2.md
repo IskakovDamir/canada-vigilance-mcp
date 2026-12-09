@@ -14,3 +14,5 @@ Checked 2026-12-09 on macOS after the release workflow published 0.1.2 to PyPI (
 | `get_report` | `{"report_number": "000099507"}` | the report with its 3 products and no reaction term, which the counts now leave out |
 
 The live tests (`uv run pytest --live`, 11 counts checked against Health Canada's search) passed on the same code before the release.
+
+Correction of 2026-12-09: the 11 live tests of that version were 10 counts read from Health Canada's search and one test of the duplicate counts for GRAVOL (184 reports flagged, 464 with each group counted once), which come from the extract and which the search does not show.
