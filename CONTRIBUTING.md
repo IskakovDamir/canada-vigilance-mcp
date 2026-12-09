@@ -20,19 +20,19 @@ uv run pytest
 uvx ruff check . && uvx ruff format --check .
 ```
 
-The offline tests run on fixtures and need no network. `uv run pytest --live` also checks the counts of `docs/validation.md` against the database in your user cache folder, which `uv run canada-vigilance-mcp build` creates. Set `CANADA_VIGILANCE_MCP_CACHE_DIR` to keep downloads and caches in a folder of your choice.
+The offline tests run on fixtures and need no network. `uv run pytest --live` also checks the counts of `docs/validation.md` against the database in your user cache folder, which `uv run canada-vigilance-mcp build` creates. Set `CANADA_VIGILANCE_MCP_CACHE_DIR` to keep downloads and caches in a folder of your choice; the live tests then use the database in that folder.
 
 ## What every change has to keep
 
 - Counts follow the rules of Health Canada's online search. A change to a counting rule needs a check against that search, recorded in `docs/validation.md`.
 - No answer may word a count of reports as a rate, a risk or an incidence, and every answer carries Health Canada's caveat.
 - Every tool has type hints, and every answer carries a `source` block that names the source, the retrieval time and the caveats the source attaches to its data.
-- A bug fix comes with a test that fails without the fix.
+- A bug fix comes with a test on the fixtures that fails without the fix, and a count read from Health Canada's search comes with a live test.
 - No data files are added to the package. Fixtures stay small and their origin is described next to them.
 
 ## Commits and releases
 
-Commit messages follow Conventional Commits (`feat:`, `fix:`, `test:`, `docs:`, `chore:`, `refactor:`), one logical change per commit. Every user-visible change gets a line in `CHANGELOG.md`. Versions follow semantic versioning, and releases are published to PyPI by the maintainer through the release workflow.
+Commit messages follow Conventional Commits (`feat:`, `fix:`, `test:`, `docs:`, `chore:`, `ci:`, `refactor:`), one logical change per commit. Every user-visible change gets a line in `CHANGELOG.md`. Versions follow semantic versioning, and releases are published to PyPI by the maintainer through the release workflow.
 
 ## Licence
 
