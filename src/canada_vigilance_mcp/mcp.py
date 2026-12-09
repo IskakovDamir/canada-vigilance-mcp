@@ -1,8 +1,9 @@
+from importlib.metadata import version
 from typing import Any
 
 from mcp.server import MCPServer
 from mcp.server.context import CallNext, HandlerResult, ServerRequestContext
-from mcp_types import CallToolResult, TextContent
+from mcp_types import CallToolResult, TextContent, ToolAnnotations
 
 INSTRUCTIONS = (
     "Tools for Health Canada's Canada Vigilance Adverse Reaction Online Database: report counts and trends for "
@@ -34,6 +35,13 @@ async def refuse_unknown_arguments(ctx: ServerRequestContext[Any, Any], call_nex
     return await call_next(ctx)
 
 
+# Every tool only reads the local database. The server itself fetches Health Canada's extract on first use and asks
+# once a day whether a newer one exists, so the tools are not marked as working in a closed world.
+READ_ONLY = ToolAnnotations(read_only_hint=True, open_world_hint=True)
+
 mcp: MCPServer = MCPServer(
-    name="canada-vigilance-mcp", instructions=INSTRUCTIONS, middleware=[refuse_unknown_arguments]
+    name="canada-vigilance-mcp",
+    version=version("canada-vigilance-mcp"),
+    instructions=INSTRUCTIONS,
+    middleware=[refuse_unknown_arguments],
 )

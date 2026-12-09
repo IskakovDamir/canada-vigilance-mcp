@@ -7,8 +7,10 @@ from typing import Any
 
 from mcp.server.mcpserver.exceptions import ToolError
 
-from canada_vigilance_mcp.mcp import mcp
+from canada_vigilance_mcp.mcp import READ_ONLY, mcp
 from canada_vigilance_mcp.tools._common import (
+    Match,
+    SearchBy,
     database,
     like_pattern,
     product_names_for_ingredient,
@@ -17,11 +19,11 @@ from canada_vigilance_mcp.tools._common import (
 )
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 def search_products(
     query: str,
-    search_by: str = "brand_name",
-    match: str = "contains",
+    search_by: SearchBy = "brand_name",
+    match: Match = "contains",
     limit: int = 25,
 ) -> dict[str, Any]:
     """Find brand names or active ingredients in the Canada Vigilance data, with how many reports name each as suspect.

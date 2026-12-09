@@ -9,7 +9,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 
 from canada_vigilance_mcp._database import current_meta, database_path, freshness, get_manager
 from canada_vigilance_mcp._source import source_block
-from canada_vigilance_mcp.mcp import mcp
+from canada_vigilance_mcp.mcp import READ_ONLY, mcp
 from canada_vigilance_mcp.tools._common import database, flag, source
 
 FLAGS = (
@@ -26,7 +26,7 @@ def _clean(row: dict[str, Any]) -> dict[str, Any]:
     return {k: v for k, v in row.items() if v is not None and v != ""}
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 def get_report(report_number: str) -> dict[str, Any]:
     """Return one Canada Vigilance report: patient, seriousness, products with their roles, reactions and links.
 
@@ -144,7 +144,7 @@ def get_report(report_number: str) -> dict[str, Any]:
     }
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 def database_status() -> dict[str, Any]:
     """Show which Health Canada extract the local database holds, whether a newer one exists, and any build progress.
 

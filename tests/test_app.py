@@ -21,6 +21,31 @@ async def test_server_lists_the_tools():
     }
 
 
+async def test_server_reports_its_version_and_marks_every_tool_read_only():
+    # Before 0.1.4 the initialize answer carried an empty version and no tool had annotations.
+    async with Client(canada_vigilance_mcp.mcp) as client:
+        assert client.server_info.name == "canada-vigilance-mcp"
+        assert client.server_info.version == canada_vigilance_mcp.__version__ != ""
+        tools = (await client.list_tools()).tools
+    assert len(tools) == 7
+    for tool in tools:
+        assert tool.annotations is not None and tool.annotations.read_only_hint is True, tool.name
+
+
+async def test_choice_arguments_are_enumerations_in_the_tool_schemas():
+    async with Client(canada_vigilance_mcp.mcp) as client:
+        schemas = {t.name: t.input_schema["properties"] for t in (await client.list_tools()).tools}
+        bad = await client.call_tool("search_products", {"query": "gravol", "search_by": "atc"})
+    assert bad.is_error and "search_by" in bad.content[0].text
+    assert schemas["search_products"]["search_by"]["enum"] == ["brand_name", "ingredient"]
+    assert schemas["search_products"]["match"]["enum"] == ["contains", "begins_with"]
+    assert schemas["search_reaction_terms"]["match"]["enum"] == ["contains", "begins_with"]
+    assert schemas["search_reaction_terms"]["level"]["enum"] == ["any", "preferred_term", "system_organ_class"]
+    assert schemas["top_reactions"]["level"]["enum"] == ["preferred_term", "system_organ_class"]
+    assert schemas["products_for_reaction"]["group_by"]["enum"] == ["brand_name", "ingredient"]
+    assert schemas["summarize_reports"]["role"]["enum"] == ["suspect", "suspect_or_interacting", "concomitant", "any"]
+
+
 def test_cli_build_from_a_local_file_and_status(tmp_path, health_canada):
     from click.testing import CliRunner
 

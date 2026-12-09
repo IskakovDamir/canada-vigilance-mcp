@@ -8,13 +8,15 @@ from typing import Any
 
 from mcp.server.mcpserver.exceptions import ToolError
 
-from canada_vigilance_mcp.mcp import mcp
+from canada_vigilance_mcp.mcp import READ_ONLY, mcp
 from canada_vigilance_mcp.tools._common import (
     AGE_GROUP_DEFINITIONS,
     DateBasis,
     Filters,
     Missing,
+    ReactionLevel,
     Role,
+    SearchBy,
     Seriousness,
     Sex,
     age_group,
@@ -55,7 +57,7 @@ def _sorted_counts(counter: Counter[str]) -> dict[str, int]:
     return dict(sorted(counter.items(), key=lambda kv: (-kv[1], kv[0])))
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 def summarize_reports(
     brand_names: list[str] | None = None,
     ingredients: list[str] | None = None,
@@ -199,12 +201,12 @@ def _count(connection: Any, sql: str, params: list[Any]) -> int:
     return connection.execute(f"SELECT COUNT(*) FROM ({sql})", params).fetchone()[0]
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 def top_reactions(
     brand_names: list[str] | None = None,
     ingredients: list[str] | None = None,
     role: Role = "suspect",
-    level: str = "preferred_term",
+    level: ReactionLevel = "preferred_term",
     limit: int = 25,
     date_from: str | None = None,
     date_to: str | None = None,
@@ -287,10 +289,10 @@ def top_reactions(
     }
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 def products_for_reaction(
     reaction_terms: list[str],
-    group_by: str = "brand_name",
+    group_by: SearchBy = "brand_name",
     role: Role = "suspect",
     limit: int = 25,
     date_from: str | None = None,

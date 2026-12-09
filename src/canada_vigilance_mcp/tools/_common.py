@@ -21,6 +21,9 @@ DateBasis = Literal["initial", "latest"]
 Seriousness = Literal["serious", "not_serious"]
 Sex = Literal["female", "male"]
 Missing = Literal["initial_date", "age"]
+SearchBy = Literal["brand_name", "ingredient"]
+Match = Literal["contains", "begins_with"]
+ReactionLevel = Literal["preferred_term", "system_organ_class"]
 
 ROLE_LABELS: dict[str, tuple[str, ...]] = {
     "suspect": ("Suspect",),

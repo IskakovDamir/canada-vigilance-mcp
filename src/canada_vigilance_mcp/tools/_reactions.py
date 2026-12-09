@@ -10,11 +10,10 @@ from typing import Any, Literal
 
 from mcp.server.mcpserver.exceptions import ToolError
 
-from canada_vigilance_mcp.mcp import mcp
-from canada_vigilance_mcp.tools._common import database, like_pattern, source
+from canada_vigilance_mcp.mcp import READ_ONLY, mcp
+from canada_vigilance_mcp.tools._common import Match, database, like_pattern, source
 
 TermLevel = Literal["any", "preferred_term", "system_organ_class"]
-TermMatch = Literal["contains", "begins_with"]
 
 # MedDRA, the dictionary of the reaction terms, uses British spelling. Each pair turns an American spelling into the
 # British one; a rewritten term is offered only when it exists in the data, so a pair that does not apply does no harm.
@@ -122,11 +121,11 @@ def resolve_reaction_terms(connection: sqlite3.Connection, reaction_terms: list[
     return resolved
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 def search_reaction_terms(
     query: str = "",
     level: TermLevel = "any",
-    match: TermMatch = "contains",
+    match: Match = "contains",
     limit: int = 25,
 ) -> dict[str, Any]:
     """Find reaction terms in the Canada Vigilance data, with the number of reports that list each.
