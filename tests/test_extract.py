@@ -144,7 +144,7 @@ def test_reads_the_nested_zip_as_health_canada_ships_it(tmp_path, compression):
     with Extract(outer) as extract:
         assert extract.inner_name == "cvponline_extract_20260831.zip"
         assert extract.extract_date == date(2026, 8, 31)
-        assert len(list(extract.rows("reports"))) == 95
+        assert len(list(extract.rows("reports"))) == 99
     assert [p.name for p in tmp_path.iterdir()] == ["extract_extrait.zip"]
 
 

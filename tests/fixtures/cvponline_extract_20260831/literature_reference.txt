@@ -60,3 +60,4 @@
 "308123"$"000308123"$"0"$"1"$"fatal heparin-induced thrombocytopenia (hit) during warfarin thromboprophylaxis following orthopedic surgery: another example of "spontaneous" hit?. Journal of thrombosis and homeostasis. 01-JAN-08;."
 "308444"$"000308444"$"0"$"1"$"fatal heparin-induced thrombocytopenia (hit) during warfarin thromboprophylaxis following orthopedic surgery: another example of "spontaneous" hit?. j-thromb-haemost. 01-JAN-08;."
 "99507"$"000099507"$"0"$"1"$"N"
+"99671"$"000099671"$"0"$"1"$"N"

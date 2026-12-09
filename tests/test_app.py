@@ -30,7 +30,7 @@ def test_cli_build_from_a_local_file_and_status(tmp_path, health_canada):
     runner = CliRunner()
     result = runner.invoke(run_app, ["build", "--from-file", str(local)])
     assert result.exit_code == 0, result.output
-    assert "data to 2026-08-31): 95 reports" in result.output
+    assert "data to 2026-08-31): 99 reports" in result.output
     status = runner.invoke(run_app, ["status"])
     assert status.exit_code == 0
     assert '"extract_date": "2026-08-31"' in status.output

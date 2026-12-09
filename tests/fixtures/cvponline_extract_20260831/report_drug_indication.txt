@@ -243,3 +243,8 @@ HYDROCHLORIDE"$"Product used for unknown indication"$"Produit utilisé pour une 
 "4426709"$"907298215"$"25707"$"DICLOFENAC SODIUM"$"Product used for unknown indication"$"Produit utilisé pour une indication inconnue"
 "4426725"$"907298215"$"33017"$"LAMIVUDINE"$"Product used for unknown indication"$"Produit utilisé pour une indication inconnue"
 "4426707"$"907298215"$"35581"$"CYCLOBENZAPRINE"$"Eczema"$"Eczéma"
+"1808578"$"902059300"$"16772"$"Trelegy Ellipta"$"Chronic obstructive pulmonary disease"$"Bronchopneumopathie chronique obstructive"
+"2820103"$"701188"$"31788"$"METRONIDAZOLE 5 MG/ML INJECTION"$"Infection"$"Infection"
+"497379"$"1049760"$"28244"$"CEFOTAXIME"$"Gastroenteritis"$"Gastroentérite"
+"2820102"$"701188"$"28244"$"CEFOTAXIME"$"Infection"$"Infection"
+"497380"$"1049760"$"28244"$"CEFOTAXIME"$"Gastroenteritis"$"Gastroentérite"

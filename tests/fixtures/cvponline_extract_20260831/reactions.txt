@@ -487,3 +487,7 @@
 "90729821502"$"907298215"$""$""$""$"Coeliac disease"$"Maladie coeliaque"$"Gastrointestinal disorders"$"Affections gastro-intestinales"$"v.29.1"
 "90729821503"$"907298215"$""$""$""$"Drug ineffective"$"Inefficacité médicamenteuse"$"General disorders and administration site conditions"$"Troubles généraux et anomalies au site d'administration"$"v.29.1"
 "90729821504"$"907298215"$""$""$""$"Exposure during pregnancy"$"Exposition pendant la grossesse"$"Injury, poisoning and procedural complications"$"Lésions, intoxications et complications d'interventions"$"v.29.1"
+"9967101"$"99671"$""$""$""$"Headache"$"Céphalée"$"Nervous system disorders"$"Affections du système nerveux"$"v.29.1"
+"70118801"$"701188"$""$""$""$"Rash macular"$"Rash maculeux"$"Skin and subcutaneous tissue disorders"$"Affections de la peau et du tissu sous-cutané"$"v.29.1"
+"104976001"$"1049760"$"5"$"Days"$"Jour(s)"$"Neutropenia"$"Neutropénie"$"Blood and lymphatic system disorders"$"Affections hématologiques et du système lymphatique"$"v.29.1"
+"90205930001"$"902059300"$""$""$""$"Death"$"Mort"$"General disorders and administration site conditions"$"Troubles généraux et anomalies au site d'administration"$"v.29.1"
