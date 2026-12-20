@@ -4,7 +4,7 @@ The acceptance test for this server is that its counts match Health Canada's own
 
 Both sides used the extract with data to 2026-08-31 (`cvponline_extract_20260831.zip`, ZIP SHA-256 `ab86337068fb1f447d1aea144ce904a6c033ead63cb23523227d5cc63a3187b8`, Last-Modified 3 December 2026); the online search said it covered 1965-01-01 to 2026-08-31. The online searches were run on 2026-12-08 and 2026-12-09 with the standard view and, unless a row names a reaction term, with all adverse reaction terms selected. Unless a row says otherwise, the dates are the initial received dates 1965-01-01 to 2026-08-31.
 
-The searches of 2026-12-08 and the first searches of 2026-12-09 were run while the server was written. The searches marked "audit" were run on 2026-12-09 by an independent audit of version 0.1.3, which found the counting errors that version 0.1.4 corrects. The column "This server" gives the count of version 0.1.4 on a database built from the same extract; where an earlier version gave another number, the row says so.
+The searches of 2026-12-08 and the first searches of 2026-12-09 were run while the server was written. The searches marked "audit" were run on 2026-12-09 by an audit of version 0.1.3 (an AI model, Claude, run as a separate reviewer), which found the counting errors that version 0.1.4 corrects. The column "This server" gives the count of version 0.1.4 on a database built from the same extract; where an earlier version gave another number, the row says so.
 
 ## Searches by brand name, with and without filters
 
