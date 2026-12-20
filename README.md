@@ -8,7 +8,7 @@ An MCP server that gives AI agents product-level report counts and trends from H
 
 The server downloads Health Canada's monthly data extract once, loads it into a local SQLite database and answers from there, so every count is reproducible against a named extract. Its counts follow the rules of Health Canada's own online search, and they equal the number that search shows in all 51 checks recorded in [docs/validation.md](docs/validation.md): searches by brand name and by active ingredient, with dates, seriousness, sex, age ranges and reaction terms. Versions up to 0.1.3 counted the reports for an active ingredient by a rule that differs from Health Canada's and gave a different count for 38% of the 18,308 ingredient names that have reports; [CHANGELOG.md](CHANGELOG.md) says which counts were affected. Every response carries a `source` block with the extract date, the citation, the licence and Health Canada's caveat.
 
-Status: the package is on [PyPI](https://pypi.org/project/canada-vigilance-mcp/) (first release 2026-12-08). The project is young; please report problems as GitHub issues.
+Status: the package is on [PyPI](https://pypi.org/project/canada-vigilance-mcp/) (first release 2026-12-08). The project is young; please report problems as GitHub issues. Issues are read within a week.
 
 ## What the counts mean
 
@@ -130,6 +130,10 @@ uvx ruff check . && uvx ruff format --check .
 ```
 
 The offline tests build a database from the fixtures and never touch the network. The live tests use the database in your user cache folder (on macOS `~/Library/Caches/canada-vigilance-mcp`), or in `CANADA_VIGILANCE_MCP_CACHE_DIR` when you set it, and they download nothing themselves. Those that repeat the counts of [docs/validation.md](docs/validation.md) skip themselves when the database holds an extract other than the one the counts were read on. The others check the build, the load checks and a few well-known names on any extract, and a weekly workflow runs them after building the database from the extract that Health Canada serves that week.
+
+## How AI was used
+
+This project was built with Claude Code, an AI coding agent made by Anthropic. Claude Code wrote most of the code and of the documentation. Damir Iskakov set the question, chose the sources, made the main design decisions, approved every release and is responsible for the content. Separate Claude agents that had not seen the reasoning behind the work reviewed it, and the changelog records what they found. No human expert has reviewed this work yet.
 
 ## Licence
 
