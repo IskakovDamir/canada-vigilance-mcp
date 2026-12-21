@@ -57,6 +57,20 @@ claude mcp add canada-vigilance -- uvx canada-vigilance-mcp
 
 Cursor: put the same `mcpServers` block as for Claude Desktop into `.cursor/mcp.json` in your project, or into `~/.cursor/mcp.json` for all projects.
 
+## A first question
+
+Once the server is connected, you can try it with a question such as this one:
+
+> How many Canada Vigilance reports are there for the active ingredient warfarin, and how many of them are serious?
+
+An agent can answer it with two tools: `search_products(query="warfarin", search_by="ingredient", match="begins_with")` lists the ingredient names that begin with warfarin, with the number of reports for each, and `summarize_reports(ingredients=["warfarin"])` counts the reports for the name warfarin. The values below come from calling these two tools directly through an MCP client, with no model involved, on 2026-12-21 with version 0.1.4 and the extract with data to 2026-08-31, which the answer names in `source.data_to`.
+
+- `summarize_reports` counts 3,258 reports for warfarin, through the product names WARFARIN (2,059 reports), COUMADIN (1,198), ATHROMBIN-K (2) and WARX (2). Health Canada's online search showed the same 3,258 for the active ingredient warfarin on 2026-12-09 (see [docs/validation.md](docs/validation.md)).
+- Of the 3,258 reports, 2,766 are marked serious and 492 not serious. 592 carry a duplicate flag, and 2,897 remain when each group of linked duplicates counts once.
+- `search_products` lists eight ingredient names that begin with warfarin. The first four are sodium-salt names, warfarin sodium among them: they appear in the product records of 33 product names and select 4,184 reports each, 3,542 of them serious, because those product names also include TARO-WARFARIN (366 reports), WARFARIN SODIUM (259) and APO-WARFARIN (240). The names warfarin, warfarin natrium and warfarinum natricum select 3,258 reports each, and warfarin potassium selects 1. The comparison with Health Canada's online search covers the name warfarin only, so an answer should say which ingredient name it counted, and `selection.product_names` in each answer shows the product names behind a count.
+
+Health Canada updates the extract monthly, so the same call on a newer extract can give other counts. Every answer repeats Health Canada's caveat: these are counts of reports of suspected reactions, which must not be used to determine the incidence of a reaction or the risk of warfarin, or to compare it with other products. If you skipped the build step under Install, the first call starts the download of about 365 MB and the build, and asks the agent to call again in a few minutes.
+
 ## Tools
 
 The example results below come from the extract with data to 2026-08-31, queried on 2026-12-09 with version 0.1.4.
