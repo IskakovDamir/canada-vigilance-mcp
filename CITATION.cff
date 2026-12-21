@@ -1,0 +1,20 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it using the metadata from this file. The code is under the MIT licence, and the test fixtures in tests/fixtures are a subset of Health Canada's data extract under the Open Government Licence - Canada, as README.md describes."
+type: software
+title: "canada-vigilance-mcp"
+abstract: "An MCP server that gives AI agents product-level report counts and trends from Health Canada's Canada Vigilance Adverse Reaction Online Database, computed from a local SQLite copy of Health Canada's monthly data extract. Every response repeats Health Canada's caveat that report counts must not be used to determine the incidence of a reaction or to estimate the risk of a product, and the project has no affiliation with Health Canada."
+authors:
+  - given-names: Damir
+    family-names: Iskakov
+repository-code: "https://github.com/IskakovDamir/canada-vigilance-mcp"
+url: "https://pypi.org/project/canada-vigilance-mcp/"
+license: MIT
+version: "0.1.4"
+date-released: "2026-12-09"
+keywords:
+  - mcp
+  - pharmacovigilance
+  - adverse drug reactions
+  - Health Canada
+  - Canada Vigilance
+  - drug safety
