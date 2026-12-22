@@ -13,7 +13,7 @@ This version changes no code and no count: every tool answers as in 0.1.4, and a
 
 ## 0.1.4
 
-This version corrects counts. It follows an audit of 0.1.3 on 2026-12-09 by an AI model (Claude) run as a separate reviewer, and every count from Health Canada's search below is recorded in `docs/validation.md` with the date of the search. The local database is rebuilt once after the update.
+This version corrects counts. It follows an audit of 0.1.3 on 2026-12-09 by an AI model run as a separate reviewer, and every count from Health Canada's search below is recorded in `docs/validation.md` with the date of the search. The local database is rebuilt once after the update.
 
 Counts that were wrong in earlier versions:
 
