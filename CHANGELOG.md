@@ -2,6 +2,10 @@
 
 All notable changes to this project are listed here. Versions follow [semantic versioning](https://semver.org/).
 
+## 0.1.6 (2026-12-22)
+
+This version changes no code: every tool answers as in 0.1.5, and a database built by an earlier version is used as it is. The README and the records of the reviews in this changelog and in `docs/` were reworded, and the page of the package on PyPI shows the new README.
+
 ## 0.1.5 (2026-12-22)
 
 This version changes no code and no count: every tool answers as in 0.1.4, and a database built by 0.1.4 is used as it is. It brings the documentation written since 0.1.4 to PyPI, where the project page shows the README of the release.
