@@ -2,6 +2,15 @@
 
 All notable changes to this project are listed here. Versions follow [semantic versioning](https://semver.org/).
 
+## 0.1.5 (2026-12-22)
+
+This version changes no code and no count: every tool answers as in 0.1.4, and a database built by 0.1.4 is used as it is. It brings the documentation written since 0.1.4 to PyPI, where the project page shows the README of the release.
+
+- The README suggests a first question to try once the server is connected, says that the project is independent of Health Canada, and says how AI was used to build and review it and how fast issues are read.
+- `docs/validation.md` says that the audit of 0.1.3 was made by an AI model, and the 0.1.4 entry above names it.
+- `CITATION.cff` is new, so GitHub shows a citation for the repository.
+- `docs/release_check_0.1.4.md` records the checks of the 0.1.4 release.
+
 ## 0.1.4
 
 This version corrects counts. It follows an audit of 0.1.3 on 2026-12-09 by an AI model (Claude) run as a separate reviewer, and every count from Health Canada's search below is recorded in `docs/validation.md` with the date of the search. The local database is rebuilt once after the update.
