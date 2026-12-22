@@ -127,6 +127,7 @@ The test fixtures in `tests/fixtures` are a 102-report subset of the 2026-08-31 
 - Only the English text columns are loaded; the extract repeats every label in French.
 - The server checks Health Canada for a newer extract at most once a day and says so in the `source` block. It does not rebuild on its own; run `uvx canada-vigilance-mcp build` (or `canada-vigilance-mcp build` after `pip install`) to update.
 - The build asks for 3 GB of free disk space: the download takes 365 MB and the database about 1.65 GB, and an update keeps the previous database until the new one is complete. Set `CANADA_VIGILANCE_MCP_CACHE_DIR` to use a folder on another disk.
+- No human expert has reviewed this work yet.
 
 ## Related work
 
@@ -144,10 +145,6 @@ uvx ruff check . && uvx ruff format --check .
 ```
 
 The offline tests build a database from the fixtures and never touch the network. The live tests use the database in your user cache folder (on macOS `~/Library/Caches/canada-vigilance-mcp`), or in `CANADA_VIGILANCE_MCP_CACHE_DIR` when you set it, and they download nothing themselves. Those that repeat the counts of [docs/validation.md](docs/validation.md) skip themselves when the database holds an extract other than the one the counts were read on. The others check the build, the load checks and a few well-known names on any extract, and a weekly workflow runs them after building the database from the extract that Health Canada serves that week.
-
-## How AI was used
-
-Damir Iskakov used AI for the code and the documentation of this project. He set the question, chose the sources, made the main design decisions and is responsible for the content. No human expert has reviewed this work yet.
 
 ## Licence
 
